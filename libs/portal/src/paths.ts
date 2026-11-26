@@ -12,6 +12,11 @@ function club(slug: string): string {
 }
 
 export const portalPaths = {
+  /**
+   * For a browser only: the hash opens the login dialog and is never sent to the
+   * server. Putting it in an HTTP request's Origin or Referer was an MVP bug.
+   */
+  loginPage: "/#logowanie",
   sessionCheck: "/zajecia",
   schedule: club,
   classPage: (slug: string, id: number) => `${club(slug)}/${id}`,
@@ -19,6 +24,12 @@ export const portalPaths = {
   register: (id: number) => `/grafik-zajec/${id}`,
   unregister: (id: number) => `/grafik-zajec/${id}/wypisz`,
 };
+
+/** The login form's fields, as seen on 2026-11-24. The captcha and submit stay with the human. */
+export const LOGIN_FIELDS = {
+  email: 'input[name="member_login_form[email]"]',
+  password: 'input[name="member_login_form[password]"]',
+} as const;
 
 const CLUB_FROM_LINK = /kluby-fitness\/([a-z0-9-]+)/i;
 

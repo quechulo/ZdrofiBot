@@ -18,6 +18,11 @@ const FIXTURE = {
 const FIXTURE_IDS = { open: 2546335, notOpen: 2558765, postNotOpen: 2558759, booked: 2544368, unregister: 2544368 };
 const LOGIN_FORM = FIXTURE.schedule.match(/<form\b[^>]*name="member_login_form"[\s\S]*?<\/form>/)?.[0] ?? "";
 const LOGGED_OUT_PAGE = `<!doctype html><html lang="pl"><body>${LOGIN_FORM}</body></html>`;
+/** The real form, with reCAPTCHA swapped for a checkbox a test can tick. */
+const LOGIN_PAGE = LOGGED_OUT_PAGE.replace(
+  /<div data-recaptcha-sitekey[^>]*><\/div>/,
+  `<label><input type="checkbox" id="mock-captcha" onclick="document.getElementById('member_login_form_recaptcharesponse').value = this.checked ? 'ticked' : ''"> Nie jestem robotem</label>`,
+);
 const CLUB = "warszawa-zoliborz-szamocka";
 
 export interface MockClass {
@@ -91,6 +96,8 @@ export class MockPortal {
   private readonly sessions = new Map<string, MockSession>();
   private readonly rotations = new Map<string, string>();
   private anonymousCount = 0;
+  private loginCount = 0;
+  private credentials: { email: string; password: string } | undefined;
   private readonly now: () => number;
   private readonly server: http.Server;
 
@@ -122,6 +129,11 @@ export class MockPortal {
 
   endSession(cookieValue: string): void {
     this.sessions.delete(cookieValue);
+  }
+
+  /** The login form starts a session for these, once the captcha box is ticked. */
+  allowLogin(email: string, password: string): void {
+    this.credentials = { email, password };
   }
 
   /** The next response to this session moves it to a new cookie value, with Set-Cookie. */
@@ -210,13 +222,15 @@ export class MockPortal {
     };
 
     if (request.method === "POST") {
-      await this.onPost?.(path);
       const form = new URLSearchParams(Buffer.concat(chunks).toString());
+      if (path === "/" && form.has("member_login_form[email]")) return this.handleLogin(form, response, send);
+      await this.onPost?.(path);
       return this.handlePost(path, form, session, send);
     }
 
     const classMatch = /^\/kluby-fitness\/[a-z0-9-]+\/grafik-zajec\/(\d+)(\/zapisz)?$/.exec(path);
     if (path === "/zajecia") return send(session ? FIXTURE.open : LOGGED_OUT_PAGE);
+    if (path === "/") return send(session ? FIXTURE.open : LOGIN_PAGE);
     if (path === `/kluby-fitness/${CLUB}/grafik-zajec`) return send(this.schedule());
     if (!classMatch) return send("Not found", 404);
 
@@ -228,6 +242,24 @@ export class MockPortal {
       return send(withToken(page, "schedule_unregister_form", mask(session.unregisterCore)));
     }
     return send(this.classPage(cls, session));
+  }
+
+  private handleLogin(form: URLSearchParams, response: http.ServerResponse, send: (html: string) => void): void {
+    const ok =
+      this.credentials !== undefined &&
+      form.get("member_login_form[email]") === this.credentials.email &&
+      form.get("member_login_form[password]") === this.credentials.password &&
+      form.get("member_login_form[recaptcharesponse]") === "ticked";
+    if (!ok) return send(LOGIN_PAGE);
+    const cookie = `login-${++this.loginCount}`;
+    this.addSession(cookie);
+    // No "secure": the mock runs on plain http. Like the real portal, it also sets
+    // long-lived cookies, which a browser profile would keep on disk.
+    response.writeHead(302, {
+      Location: "/zajecia",
+      "Set-Cookie": [`SULUSESSID=${cookie}; path=/; httponly; samesite=lax`, "portal_consent=1; path=/; max-age=2592000"],
+    });
+    response.end();
   }
 
   private async handlePost(

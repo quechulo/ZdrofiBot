@@ -283,6 +283,9 @@ importers:
       pg-boss:
         specifier: ~12.38.1
         version: 12.38.2(@opentelemetry/api@1.10.0)
+      playwright:
+        specifier: ~1.63.0
+        version: 1.63.0
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2

@@ -113,6 +113,27 @@ export const sessionEnds = pgTable(
   (table) => [index("session_ends_account").on(table.portalAccountId, table.endedAt)],
 );
 
+export type LoginOutcome = "ok" | "timeout" | "aborted" | "failed";
+
+/**
+ * One row per assisted login, so how often the captcha challenges, and how long
+ * a login takes, come from real use.
+ */
+export const loginAttempts = pgTable(
+  "login_attempts",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    portalAccountId: uuid("portal_account_id").notNull().references(() => portalAccounts.id, { onDelete: "cascade" }),
+    /** Where it was started from: "cli" now, "telegram" once phone reconnect exists. */
+    trigger: text("trigger").notNull(),
+    startedAt: moment("started_at").notNull(),
+    finishedAt: moment("finished_at").notNull(),
+    outcome: text("outcome").$type<LoginOutcome>().notNull(),
+    challengeShown: boolean("challenge_shown").notNull(),
+  },
+  (table) => [index("login_attempts_account").on(table.portalAccountId, table.startedAt)],
+);
+
 /** One-time codes behind the Telegram Start link. Stored hashed. */
 export const telegramLinkCodes = pgTable("telegram_link_codes", {
   codeHash: text("code_hash").primaryKey(),

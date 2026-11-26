@@ -117,7 +117,7 @@ export class AlertLadder {
     const minutes = Math.max(1, Math.round(minutesLeft));
     const login = this.options.reconnectUrl
       ? "Tap Reconnect to log in again."
-      : "Log in with recon/login.mjs, then run the import-session command.";
+      : "Run pnpm cli login on your Mac to log in again.";
     await this.sendOnce(job, rung, {
       text: `⚠️ ${job.name}, ${formatClassTime.format(job.startsAt)}: registration opens in ${minutes} min, but the portal session has ended. ${login}`,
       ...(this.options.reconnectUrl ? { button: { text: "Reconnect", url: this.options.reconnectUrl } } : {}),

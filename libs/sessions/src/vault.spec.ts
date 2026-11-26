@@ -78,6 +78,22 @@ describe("SessionVault", () => {
     expect((await vault.sessionStatus(accountId))!.state).toBe("ACTIVE");
   });
 
+  it("stores the password encrypted, apart from the session", async () => {
+    expect(await vault.loadPassword(accountId)).toBeNull();
+    await vault.storeLogin(accountId, state("s"), new Date());
+    const { version } = (await vault.loadSession(accountId))!;
+
+    await vault.savePassword(accountId, "hasło-sekret");
+    await vault.savePassword(accountId, "hasło-nowe");
+
+    expect(await vault.loadPassword(accountId)).toBe("hasło-nowe");
+    const rows = await db.select().from(secretBlobs);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.ciphertext.toString("utf8")).not.toContain("hasło");
+    // A password change is not a new login, so it mustn't invalidate the session's version.
+    expect((await vault.loadSession(accountId))!.version).toBe(version);
+  });
+
   it("counts failed checks without changing the state", async () => {
     await vault.storeLogin(accountId, state("s"), new Date());
     await vault.markCheckFailed(accountId, new Date());

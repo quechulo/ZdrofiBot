@@ -48,28 +48,21 @@ export class SessionVault {
     return account ?? null;
   }
 
-  async loadSession(accountId: string): Promise<StoredSession | null> {
-    const kind = "storage_state";
+  private async loadSecret(accountId: string, kind: SecretKind): Promise<{ plaintext: Buffer; version: number } | null> {
     const [row] = await this.db
       .select()
       .from(secretBlobs)
       .where(and(eq(secretBlobs.portalAccountId, accountId), eq(secretBlobs.kind, kind)));
     if (!row) return null;
-    const plaintext = await this.box.open(row, context(accountId, kind));
-    return { state: JSON.parse(plaintext.toString("utf8")) as StoredState, version: row.version };
-  }
-
-  async loadStorageState(accountId: string): Promise<StoredState | null> {
-    return (await this.loadSession(accountId))?.state ?? null;
+    return { plaintext: await this.box.open(row, context(accountId, kind)), version: row.version };
   }
 
   /**
    * With `expectedVersion`, writes only if nobody has written since that read,
-   * and returns false otherwise. Without it, always writes: that's for a new login.
+   * and returns false otherwise. Without it, always writes.
    */
-  async saveStorageState(accountId: string, state: StoredState, expectedVersion?: number): Promise<boolean> {
-    const kind = "storage_state";
-    const sealed = await this.box.seal(Buffer.from(JSON.stringify(state)), context(accountId, kind));
+  private async saveSecret(accountId: string, kind: SecretKind, plaintext: Buffer, expectedVersion?: number): Promise<boolean> {
+    const sealed = await this.box.seal(plaintext, context(accountId, kind));
     const set = { ...sealed, version: sql`${secretBlobs.version} + 1`, updatedAt: sql`now()` };
     if (expectedVersion === undefined) {
       await this.db
@@ -90,6 +83,33 @@ export class SessionVault {
       )
       .returning({ version: secretBlobs.version });
     return rows.length === 1;
+  }
+
+  async loadSession(accountId: string): Promise<StoredSession | null> {
+    const secret = await this.loadSecret(accountId, "storage_state");
+    if (!secret) return null;
+    return { state: JSON.parse(secret.plaintext.toString("utf8")) as StoredState, version: secret.version };
+  }
+
+  async loadStorageState(accountId: string): Promise<StoredState | null> {
+    return (await this.loadSession(accountId))?.state ?? null;
+  }
+
+  /**
+   * With `expectedVersion`, writes only if nobody has written since that read,
+   * and returns false otherwise. Without it, always writes: that's for a new login.
+   */
+  async saveStorageState(accountId: string, state: StoredState, expectedVersion?: number): Promise<boolean> {
+    return this.saveSecret(accountId, "storage_state", Buffer.from(JSON.stringify(state)), expectedVersion);
+  }
+
+  /** The portal password, used only to pre-fill the login form. Never log it. */
+  async savePassword(accountId: string, password: string): Promise<void> {
+    await this.saveSecret(accountId, "password", Buffer.from(password, "utf8"));
+  }
+
+  async loadPassword(accountId: string): Promise<string | null> {
+    return (await this.loadSecret(accountId, "password"))?.plaintext.toString("utf8") ?? null;
   }
 
   /** A fresh login: stores the cookies and marks the session active. */

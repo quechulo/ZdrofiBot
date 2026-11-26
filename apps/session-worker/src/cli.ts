@@ -5,6 +5,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   createDb,
+  loginAttempts,
   migrateDatabase,
   portalAccounts,
   portalActivities,
@@ -14,18 +15,21 @@ import {
   users,
   type AnyDatabase,
 } from "@zdrofibot/db";
-import type { StoredState } from "@zdrofibot/portal";
+import { portalCookiesOnly, type StoredState } from "@zdrofibot/portal";
 import { PORTAL_TIME_ZONE } from "@zdrofibot/scheduling";
 import { and, asc, desc, eq, gt, ilike, inArray, lte, sql } from "drizzle-orm";
 import { loadConfig } from "./config.js";
 import { findActivity } from "./discovery.js";
 import type { Log } from "./log.js";
+import { ProfileInUseError } from "./login/browser.js";
 import { buildServices } from "./services.js";
 
 const HELP = `Commands:
   migrate                                   apply database migrations
   add-user --name <n> --login <email> --club <slug>
-  import-session --recon <name> [--user <id>]   store a session from recon/login.mjs
+  set-password [--user <id>]                store the portal password, encrypted, to pre-fill logins
+  login [--force] [--user <id>]             log in in a browser window; the session is stored directly
+  import-session --recon <name> [--user <id>]   store a session from recon/login.mjs (fallback)
   import-session --state <file> [--logged-in-at <iso>] [--user <id>]
   status                                    sessions and recorded session lifetimes
   discover                                  refresh the class list now
@@ -49,6 +53,7 @@ const { positionals, values } = parseArgs({
     search: { type: "string" },
     class: { type: "string" },
     job: { type: "string" },
+    force: { type: "boolean" },
   },
 });
 
@@ -84,14 +89,48 @@ async function accountFor(db: AnyDatabase, userId: string) {
   return account ?? fail(`User ${userId} has no portal account. Run add-user first.`);
 }
 
-/** Only the portal's cookies are kept. Google's and the trackers' aren't needed to book. */
-function portalCookiesOnly(state: StoredState, host: string): StoredState {
-  const cookies = state.cookies.filter((cookie) => {
-    const bare = cookie.domain.replace(/^\./, "");
-    return host === bare || host.endsWith(`.${bare}`);
+/** Typed ahead of the current prompt, e.g. both entries pasted at once. Kept for the next one. */
+let typedAhead: string[] = [];
+
+/** Reads a line without echoing it. Only from a terminal, so it can't come from a pipe or shell history. */
+function readHidden(prompt: string): Promise<string> {
+  const input = process.stdin;
+  if (!input.isTTY) fail("set-password needs an interactive terminal.");
+  process.stdout.write(prompt);
+  input.setRawMode(true);
+  input.setEncoding("utf8");
+  return new Promise((resolve) => {
+    let value: string[] = [];
+    const finish = (rest: string[]) => {
+      typedAhead = rest;
+      input.off("data", onData);
+      input.setRawMode(false);
+      input.pause();
+      process.stdout.write("\n");
+    };
+    const consume = (chars: string[]): boolean => {
+      for (const [index, char] of chars.entries()) {
+        if (char === "\r" || char === "\n") {
+          finish(chars.slice(index + 1));
+          resolve(value.join(""));
+          return true;
+        }
+        if (char === "\u0003") {
+          finish([]);
+          process.exit(130);
+        }
+        if (char === "\u007f" || char === "\b") value = value.slice(0, -1);
+        else value.push(char);
+      }
+      return false;
+    };
+    const onData = (chunk: string) => void consume([...chunk]);
+    const pending = typedAhead;
+    typedAhead = [];
+    if (consume(pending)) return;
+    input.on("data", onData);
+    input.resume();
   });
-  if (!cookies.some((cookie) => cookie.name === "SULUSESSID")) fail("That state file has no portal session cookie.");
-  return { cookies, origins: [] };
 }
 
 async function main() {
@@ -115,6 +154,44 @@ async function main() {
         break;
       }
 
+      case "set-password": {
+        const account = await accountFor(db, await resolveUser(db));
+        const first = await readHidden(`Portal password for ${account.login}: `);
+        if (!first) fail("Empty password. Nothing was stored.");
+        if ((await readHidden("Again: ")) !== first) fail("The two entries differ. Nothing was stored.");
+        await services.vault.savePassword(account.id, first);
+        console.log("Password stored, encrypted. It's only used to pre-fill the login form.");
+        break;
+      }
+
+      case "login": {
+        const account = await accountFor(db, await resolveUser(db));
+        if (!values.force && (await services.keepAlive.checkAccount(account.id)) === "alive") {
+          fail("The current session still works, and a new login would cut its lifetime measurement short. Pass --force to log in anyway.");
+        }
+        if (!(await services.vault.loadPassword(account.id))) console.log("No password stored, so only the email is filled in. Run set-password to change that.");
+        console.log("A browser window opens with the form filled in. Tick the checkbox, solve any challenge and log in. You have 5 minutes; Ctrl+C cancels.");
+        const controller = new AbortController();
+        const onInterrupt = () => controller.abort();
+        process.on("SIGINT", onInterrupt);
+        try {
+          const result = await services.login.run(account.id, { trigger: "cli", signal: controller.signal });
+          const seconds = Math.round(result.durationMs / 1000);
+          if (result.outcome === "ok") {
+            console.log(`Logged in after ${seconds} s, ${result.challengeShown ? "with an image challenge" : "with no image challenge"}. Session stored. Check: ${result.check}.`);
+          } else {
+            console.log(`Login ${result.outcome} after ${seconds} s. Nothing was stored.`);
+            process.exitCode = 1;
+          }
+        } catch (error) {
+          if (error instanceof ProfileInUseError) fail(error.message);
+          throw error;
+        } finally {
+          process.off("SIGINT", onInterrupt);
+        }
+        break;
+      }
+
       case "import-session": {
         const userId = await resolveUser(db);
         const account = await accountFor(db, userId);
@@ -126,7 +203,7 @@ async function main() {
           if (fs.existsSync(meta)) loggedInAt = new Date((JSON.parse(fs.readFileSync(meta, "utf8")) as { loggedInAt: string }).loggedInAt);
         }
         if (!loggedInAt || Number.isNaN(loggedInAt.getTime())) fail("Unknown login time. Pass --logged-in-at <iso>.");
-        const state = portalCookiesOnly(raw, new URL(config.portalOrigin).hostname);
+        const state = portalCookiesOnly(raw, new URL(config.portalOrigin).hostname) ?? fail("That state file has no portal session cookie.");
         await services.vault.storeLogin(account.id, state, loggedInAt!);
         const outcome = await services.keepAlive.checkAccount(account.id);
         console.log(`Session stored (logged in ${when(loggedInAt)}). Check: ${outcome}.`);
@@ -148,6 +225,12 @@ async function main() {
         for (const end of ends) {
           const hours = (date: Date | null) => (date && end.loggedInAt ? ((date.getTime() - end.loggedInAt.getTime()) / 3_600_000).toFixed(1) : "?");
           console.log(`  logged in ${when(end.loggedInAt)}: alive at ${hours(end.lastOkAt)} h, dead by ${hours(end.endedAt)} h (${end.reason})`);
+        }
+        const attempts = await db.select().from(loginAttempts).orderBy(desc(loginAttempts.startedAt)).limit(5);
+        if (attempts.length > 0) console.log("\nRecent logins:");
+        for (const attempt of attempts) {
+          const seconds = Math.round((attempt.finishedAt.getTime() - attempt.startedAt.getTime()) / 1000);
+          console.log(`  ${when(attempt.startedAt)}: ${attempt.outcome} after ${seconds} s, ${attempt.challengeShown ? "image challenge" : "no image challenge"} (${attempt.trigger})`);
         }
         break;
       }

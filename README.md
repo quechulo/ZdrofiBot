@@ -28,9 +28,11 @@ pnpm dev:db                       # Postgres on 127.0.0.1:54320. Stop it with pn
 pnpm build
 pnpm db:migrate
 pnpm cli add-user --name <name> --login <portal email> --club warszawa-zoliborz-szamocka
-node recon/login.mjs home         # log in by hand, tick the checkbox
-pnpm cli import-session --recon home
+pnpm cli set-password             # asked twice, not shown; stored encrypted
+pnpm cli login                    # a browser opens with the form filled in: tick the checkbox and log in
 ```
+
+`login` stores the session straight into the encrypted vault. It refuses while the current session still works, so a new login doesn't cut its lifetime measurement short; `--force` overrides that. The browser profile lives in `~/.zdrofibot/profiles`, keeps Google's cookies (which may mean fewer captcha challenges) but never the portal's, and has the password manager turned off. `import-session` with `recon/login.mjs` still works as a fallback.
 
 Then start both workers, each in its own terminal, under `caffeinate -i` so the Mac doesn't sleep:
 
@@ -46,7 +48,7 @@ pnpm cli discover
 pnpm cli classes --search joga --days 3
 pnpm cli add-job --class <id>
 pnpm cli jobs
-pnpm cli status                   # session state, and recorded session lifetimes
+pnpm cli status                   # session state, recorded session lifetimes, recent logins
 ```
 
 To get alerts on Telegram, set `TELEGRAM_BOT_TOKEN`, restart the session-worker, run `pnpm cli telegram-link` and open the link on your phone. `pnpm cli help` lists every command.
@@ -63,7 +65,8 @@ Both workers and the CLI read `.env` from the repository root.
 | `WORKER_ID` | Fire worker only. Stable per container, so a restart takes back its own jobs at once. Defaults to `fire-<hostname>` |
 | `ZDROFIT_BASE_URL` | Portal origin, for pointing at the mock portal. Defaults to `https://zdrofit.pl` |
 | `DISCOVERY_CLUBS` | Extra clubs to keep in the class list, comma-separated |
-| `RECONNECT_URL` | Adds a Reconnect button to alerts, once assisted login exists (M4) |
+| `RECONNECT_URL` | Adds a Reconnect button to alerts, once phone reconnect exists (M6) |
+| `BROWSER_PROFILES_DIR` | Where login browser profiles live. Defaults to `~/.zdrofibot/profiles` |
 | `PORTAL_USER_AGENT` | Optional |
 
 Generate a key with `node -e "console.log(crypto.randomBytes(32).toString('base64'))"`. If you lose it, stored sessions can't be read, and you log in again.
@@ -100,7 +103,7 @@ On SIGTERM it hands back jobs more than 2 minutes away and finishes the rest, so
 | --- | --- |
 | `apps/api` | HTTP API |
 | `apps/fire-worker` | Fires registrations. Must never depend on Playwright |
-| `apps/session-worker` | Discovery, keep-alive, alerts, Telegram, and the admin CLI |
+| `apps/session-worker` | Discovery, keep-alive, alerts, Telegram, assisted login, and the admin CLI. The only app with a browser |
 | `libs/portal` | The only code that knows the portal's URLs and markup |
 | `libs/scheduling` | Opening times and job states |
 | `libs/db` | Schema and migrations. `@zdrofibot/db/testing` gives tests an in-memory Postgres |

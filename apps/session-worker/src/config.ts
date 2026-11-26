@@ -1,3 +1,4 @@
+import os from "node:os";
 import { DEFAULT_USER_AGENT, PORTAL_ORIGIN } from "@zdrofibot/portal";
 
 export interface SessionWorkerConfig {
@@ -13,6 +14,10 @@ export interface SessionWorkerConfig {
   reconnectUrl: string | null;
   /** Clubs to keep in the schedule copy besides the accounts' home clubs. */
   extraClubs: string[];
+  /** One Chromium profile per account for assisted login. Outside the repo. */
+  profilesDir: string;
+  /** Tests only: a human can't log in to a window nobody can see. */
+  loginHeadless: boolean;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -34,5 +39,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): SessionWorkerConfig {
       .split(",")
       .map((club) => club.trim())
       .filter(Boolean),
+    // .env values aren't shell-expanded, so a leading ~ is handled here.
+    profilesDir: (env.BROWSER_PROFILES_DIR || "~/.zdrofibot/profiles").replace(/^~(?=\/|$)/, os.homedir()),
+    loginHeadless: env.LOGIN_HEADLESS === "1",
   };
 }

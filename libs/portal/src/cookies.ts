@@ -30,8 +30,7 @@ export class PortalCookieJar {
   }
 
   private matches(cookie: StoredCookie): boolean {
-    const bare = cookie.domain.replace(/^\./, "");
-    return this.host === bare || this.host.endsWith(`.${bare}`);
+    return isPortalCookie(cookie, this.host);
   }
 
   header(): string {
@@ -82,4 +81,20 @@ export class PortalCookieJar {
   toState(): StoredState {
     return structuredClone(this.state);
   }
+}
+
+/** True for cookies the portal at `host` receives, including those set for a parent domain. */
+export function isPortalCookie(cookie: { domain: string }, host: string): boolean {
+  const bare = cookie.domain.replace(/^\./, "");
+  return host === bare || host.endsWith(`.${bare}`);
+}
+
+/**
+ * Only the portal's cookies, from a browser's storageState. Google's and the
+ * trackers' aren't needed to book. Null if there's no session cookie among them.
+ */
+export function portalCookiesOnly(state: { cookies: StoredCookie[] }, host: string): StoredState | null {
+  const cookies = state.cookies.filter((cookie) => isPortalCookie(cookie, host));
+  if (!cookies.some((cookie) => cookie.name === SESSION_COOKIE)) return null;
+  return { cookies, origins: [] };
 }

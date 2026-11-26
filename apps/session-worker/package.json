@@ -19,6 +19,7 @@
     "@zdrofibot/sessions": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg-boss": "~12.38.1",
+    "playwright": "~1.63.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "undici": "^8.12.4"

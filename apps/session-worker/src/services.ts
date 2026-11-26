@@ -6,6 +6,7 @@ import { Discovery } from "./discovery.js";
 import { KeepAlive } from "./keep-alive.js";
 import { AlertLadder } from "./ladder.js";
 import type { Log } from "./log.js";
+import { AssistedLogin } from "./login/assisted-login.js";
 import { Retention } from "./retention.js";
 import { TelegramClient } from "./telegram/client.js";
 import { TelegramLinker } from "./telegram/linker.js";
@@ -25,6 +26,13 @@ export function buildServices(db: AnyDatabase, config: SessionWorkerConfig, log:
     discovery: new Discovery(db, { ...portal, extraClubs: config.extraClubs }, log),
     ladder: new AlertLadder(db, vault, keepAlive, notifier, { reconnectUrl: config.reconnectUrl }, log),
     retention: new Retention(db, log),
+    login: new AssistedLogin(
+      db,
+      vault,
+      keepAlive,
+      { portalOrigin: config.portalOrigin, profilesDir: config.profilesDir, headless: config.loginHeadless },
+      log,
+    ),
     linker: telegram ? new TelegramLinker(db, telegram, log) : null,
   };
 }
