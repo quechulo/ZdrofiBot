@@ -122,12 +122,15 @@ describe("Telegram linking", () => {
     const stop = new AbortController();
 
     const polling = linker.poll(stop.signal);
-    while ((await chatIdOf()) === null) await new Promise((resolve) => setTimeout(resolve, 10));
+    const offsets = () => api.calls.filter((call) => call.method === "getUpdates").map((call) => call.body.offset);
+    // Waits for the poll after the update, not just the stored chat id: the reply
+    // comes in between, so stopping at the chat id could miss that second poll.
+    while (offsets().length < 2) await new Promise((resolve) => setTimeout(resolve, 10));
     stop.abort();
     await polling;
 
-    const offsets = api.calls.filter((call) => call.method === "getUpdates").map((call) => call.body.offset);
-    expect(offsets.slice(0, 2)).toEqual([0, 11]);
+    expect(await chatIdOf()).not.toBeNull();
+    expect(offsets().slice(0, 2)).toEqual([0, 11]);
   });
 });
 

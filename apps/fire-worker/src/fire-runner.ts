@@ -90,12 +90,22 @@ export class FireRunner {
     return sleepUntil(at, this.abort.signal);
   }
 
+  /**
+   * Past the late limit. Checked again just before the send, because timers stop
+   * while the machine sleeps: a job armed on time can wake up long after T.
+   */
+  private isLate(): boolean {
+    return Date.now() > this.opensAt + this.t.lateLimitMs;
+  }
+
+  private missedLate(): Promise<void> {
+    return this.finish({ state: "MISSED", errorCode: "late", postsSent: 0 });
+  }
+
   private async run(): Promise<void> {
     if (this.mode === "recover") return this.recover();
     const T = this.opensAt;
-    if (Date.now() > T + this.t.lateLimitMs) {
-      return this.finish({ state: "MISSED", errorCode: "late", postsSent: 0 });
-    }
+    if (this.isLate()) return this.missedLate();
 
     await this.sleepUntil(T - this.t.prepareLeadMs);
     const prepared = await this.prepareUntil(T - this.t.lastReloadLeadMs);
@@ -116,6 +126,9 @@ export class FireRunner {
       }
 
       await this.deps.barrier.wait(T + this.t.fireOffsetMs);
+      // The last moment before the send, so a sleep anywhere in the wait is caught.
+      // FIRING is written, but nothing has been sent, so MISSED is the truth.
+      if (this.isLate()) return await this.missedLate();
       this.deps.loopDelay?.reset();
       const result = await this.fire(prepared);
       await this.finish(result);

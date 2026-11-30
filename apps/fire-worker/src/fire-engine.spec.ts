@@ -95,6 +95,14 @@ async function addJob(userId: string, opensAt: number, extra: Partial<typeof reg
   return job!.id;
 }
 
+/**
+ * Blocks the whole thread, so no timer or reply can run: what a sleeping laptop
+ * looks like to the process. Everything resumes late afterwards.
+ */
+function freezeFor(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, ms));
+}
+
 const jobRow = async (id: string) => (await db.select().from(registrationJobs).where(eq(registrationJobs.id, id)))[0]!;
 
 function engine(workerId = "worker-1", timings: FireTimings = FAST) {
@@ -343,6 +351,40 @@ describe("timing edge cases", () => {
 
     expect((await jobRow(id)).state).toBe("MISSED");
     expect(portal.requests).toHaveLength(0);
+  });
+
+  it("doesn't fire a job armed on time whose wait overran the late limit, as when a laptop sleeps", async () => {
+    const T = Date.now() + 700;
+    await standardSetup(T);
+    const { userId } = await addUser("s1");
+    const id = await addJob(userId, T);
+
+    const fireEngine = engine();
+    await fireEngine.tick();
+    expect((await jobRow(id)).state).toBe("ARMED");
+    freezeFor(T + FAST.lateLimitMs + 500 - Date.now());
+    await Promise.all([...fireEngine.active.values()].map((runner) => runner.done));
+
+    const job = await jobRow(id);
+    expect([job.state, job.errorCode, job.postsSent]).toEqual(["MISSED", "late", 0]);
+    expect(portal.posts()).toHaveLength(0);
+  });
+
+  it("doesn't send when the sleep falls between the FIRING write and T", async () => {
+    const T = Date.now() + 700;
+    await standardSetup(T);
+    const { userId } = await addUser("s1");
+    const id = await addJob(userId, T);
+
+    const fireEngine = engine();
+    await fireEngine.tick();
+    while ((await jobRow(id)).state !== "FIRING") await new Promise((resolve) => setTimeout(resolve, 5));
+    freezeFor(T + FAST.lateLimitMs + 500 - Date.now());
+    await Promise.all([...fireEngine.active.values()].map((runner) => runner.done));
+
+    const job = await jobRow(id);
+    expect([job.state, job.errorCode, job.postsSent]).toEqual(["MISSED", "late", 0]);
+    expect(portal.posts()).toHaveLength(0);
   });
 
   it("sends nothing for a job cancelled while armed", async () => {
