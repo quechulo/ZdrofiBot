@@ -1,8 +1,10 @@
 // Admin commands until the web UI exists (M5). Run with:
 //   pnpm cli <command> [options]
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { createKeyWrapper, SecretBox } from "@zdrofibot/crypto";
 import {
   createDb,
   loginAttempts,
@@ -26,6 +28,7 @@ import { buildServices } from "./services.js";
 
 const HELP = `Commands:
   migrate                                   apply database migrations
+  secrets-check                             seal and open a test value with the configured master key
   add-user --name <n> --login <email> --club <slug>
   set-password [--user <id>]                store the portal password, encrypted, to pre-fill logins
   login [--force] [--user <id>]             log in in a browser window; the session is stored directly
@@ -133,6 +136,31 @@ function readHidden(prompt: string): Promise<string> {
   });
 }
 
+/**
+ * Proves the master key works before any real secret depends on it: on the VM,
+ * that the service account may use the KMS key. Needs no database.
+ */
+async function secretsCheck(settings: Parameters<typeof createKeyWrapper>[0]): Promise<void> {
+  let keys: ReturnType<typeof createKeyWrapper>;
+  try {
+    keys = createKeyWrapper(settings);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+  const { wrapper, description } = keys;
+  const box = new SecretBox(wrapper);
+  const probe = crypto.randomBytes(32);
+  const started = performance.now();
+  try {
+    const opened = await box.open(await box.seal(probe, "secrets-check"), "secrets-check");
+    if (!opened.equals(probe)) fail(`${description}: the value came back different.`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    fail(`${description}: ${message}`);
+  }
+  console.log(`${description}: sealed and opened a test value in ${Math.round(performance.now() - started)} ms.`);
+}
+
 async function main() {
   const [command] = positionals;
   if (!command || command === "help") return console.log(HELP);
@@ -141,6 +169,7 @@ async function main() {
     await migrateDatabase(config.databaseUrl);
     return console.log("Migrations applied.");
   }
+  if (command === "secrets-check") return secretsCheck(config.keys);
 
   const { db, pool } = createDb(config.databaseUrl);
   const services = buildServices(db, config, log);

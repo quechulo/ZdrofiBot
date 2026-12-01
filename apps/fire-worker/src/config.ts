@@ -1,4 +1,5 @@
 import os from "node:os";
+import { keyWrapperSettings, type KeyWrapperSettings } from "@zdrofibot/crypto";
 import { DEFAULT_USER_AGENT, PORTAL_ORIGIN } from "@zdrofibot/portal";
 
 /** Every duration the engine uses, so tests can run the same timeline in about a second. */
@@ -71,8 +72,8 @@ export const DEFAULT_TIMINGS: FireTimings = {
 export interface FireConfig {
   workerId: string;
   databaseUrl: string;
-  /** Development only. Production unwraps data keys with KMS. */
-  localKek: string;
+  /** Cloud KMS in production, a local key in development. */
+  keys: KeyWrapperSettings;
   portalOrigin: string;
   userAgent: string;
   timings: FireTimings;
@@ -88,7 +89,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): FireConfig {
   return {
     workerId: env.WORKER_ID ?? `fire-${os.hostname()}`,
     databaseUrl: required(env, "DATABASE_URL"),
-    localKek: required(env, "SECRETS_LOCAL_KEK"),
+    keys: keyWrapperSettings(env),
     portalOrigin: env.ZDROFIT_BASE_URL ?? PORTAL_ORIGIN,
     userAgent: env.PORTAL_USER_AGENT ?? DEFAULT_USER_AGENT,
     timings: DEFAULT_TIMINGS,

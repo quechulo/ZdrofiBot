@@ -1,10 +1,11 @@
 import os from "node:os";
+import { keyWrapperSettings, type KeyWrapperSettings } from "@zdrofibot/crypto";
 import { DEFAULT_USER_AGENT, PORTAL_ORIGIN } from "@zdrofibot/portal";
 
 export interface SessionWorkerConfig {
   databaseUrl: string;
-  /** Development only. Production unwraps data keys with KMS. */
-  localKek: string;
+  /** Cloud KMS in production, a local key in development. */
+  keys: KeyWrapperSettings;
   portalOrigin: string;
   userAgent: string;
   /** Without it, alerts are only logged. */
@@ -29,7 +30,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
 export function loadConfig(env: NodeJS.ProcessEnv): SessionWorkerConfig {
   return {
     databaseUrl: required(env, "DATABASE_URL"),
-    localKek: required(env, "SECRETS_LOCAL_KEK"),
+    keys: keyWrapperSettings(env),
     portalOrigin: env.ZDROFIT_BASE_URL ?? PORTAL_ORIGIN,
     userAgent: env.PORTAL_USER_AGENT ?? DEFAULT_USER_AGENT,
     telegramToken: env.TELEGRAM_BOT_TOKEN || null,

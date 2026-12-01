@@ -1,5 +1,5 @@
 import { Logger, Module } from "@nestjs/common";
-import { LocalKeyWrapper, SecretBox } from "@zdrofibot/crypto";
+import { createKeyWrapper, SecretBox } from "@zdrofibot/crypto";
 import { createDb } from "@zdrofibot/db";
 import { SessionVault } from "@zdrofibot/sessions";
 import { loadConfig, type FireConfig } from "./config.js";
@@ -28,15 +28,19 @@ type Database = ReturnType<typeof createDb>;
     {
       provide: FireEngine,
       inject: [CONFIG, DATABASE],
-      useFactory: (config: FireConfig, { db }: Database) =>
-        new FireEngine({
+      useFactory: (config: FireConfig, { db }: Database) => {
+        const log = new Logger("fire");
+        const keys = createKeyWrapper(config.keys);
+        log.log(`Secrets protected by ${keys.description}`);
+        return new FireEngine({
           store: new JobStore(db, config.workerId, config.timings.leaseMs),
-          vault: new SessionVault(db, new SecretBox(new LocalKeyWrapper(config.localKek))),
+          vault: new SessionVault(db, new SecretBox(keys.wrapper)),
           timings: config.timings,
           portalOrigin: config.portalOrigin,
           userAgent: config.userAgent,
-          log: new Logger("fire"),
-        }),
+          log,
+        });
+      },
     },
   ],
 })

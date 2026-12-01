@@ -30,6 +30,7 @@ type Database = ReturnType<typeof createDb>;
       useFactory: (config: SessionWorkerConfig, { db }: Database) => {
         const log = new Logger("session");
         const services = buildServices(db, config, log);
+        log.log(`Secrets protected by ${services.keyDescription}`);
         if (!services.telegram) log.warn("TELEGRAM_BOT_TOKEN is not set, so alerts are only logged");
         // pg-boss needs Neon's direct endpoint, not the pooler.
         const boss = new PgBoss({ connectionString: config.databaseUrl, application_name: "session-worker" });

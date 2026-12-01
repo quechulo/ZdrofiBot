@@ -4,5 +4,7 @@ packages:
   - test/*
 
 # esbuild ships prebuilt binaries, so drizzle-kit doesn't need its install script.
+# protobufjs (via @google-cloud/kms) only prints version-scheme warnings from its own.
 allowBuilds:
   esbuild: false
+  protobufjs: false

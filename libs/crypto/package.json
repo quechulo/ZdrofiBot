@@ -12,5 +12,8 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     }
+  },
+  "dependencies": {
+    "@google-cloud/kms": "~6.3.0"
   }
 }

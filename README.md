@@ -60,7 +60,8 @@ Both workers and the CLI read `.env` from the repository root.
 | Variable | Meaning |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string. On Neon, use the direct endpoint: pg-boss can't use the pooler |
-| `SECRETS_LOCAL_KEK` | Development master key, 32 bytes in base64. Production will use KMS instead |
+| `SECRETS_LOCAL_KEK` | Development master key, 32 bytes in base64. Ignored when `KMS_KEY_NAME` is set, and refused when `NODE_ENV=production` |
+| `KMS_KEY_NAME` | Production: the Cloud KMS key that wraps every secret's data key, as `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`. `pnpm cli secrets-check` confirms it works |
 | `TELEGRAM_BOT_TOKEN` | From @BotFather. Without it, alerts are only logged. Never commit it or paste it anywhere |
 | `WORKER_ID` | Fire worker only. Stable per container, so a restart takes back its own jobs at once. Defaults to `fire-<hostname>` |
 | `ZDROFIT_BASE_URL` | Portal origin, for pointing at the mock portal. Defaults to `https://zdrofit.pl` |
@@ -69,7 +70,7 @@ Both workers and the CLI read `.env` from the repository root.
 | `BROWSER_PROFILES_DIR` | Where login browser profiles live. Defaults to `~/.zdrofibot/profiles` |
 | `PORTAL_USER_AGENT` | Optional |
 
-Generate a key with `node -e "console.log(crypto.randomBytes(32).toString('base64'))"`. If you lose it, stored sessions can't be read, and you log in again.
+Generate a key with `node -e "console.log(crypto.randomBytes(32).toString('base64'))"`. If you lose it, stored sessions can't be read, and you log in again. Secrets sealed with the local key can't be opened with KMS, or the other way round, so a database moves between the two only by logging in again.
 
 ## The session worker
 
