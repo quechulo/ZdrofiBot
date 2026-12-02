@@ -63,7 +63,8 @@ Both workers and the CLI read `.env` from the repository root.
 | `SECRETS_LOCAL_KEK` | Development master key, 32 bytes in base64. Ignored when `KMS_KEY_NAME` is set, and refused when `NODE_ENV=production` |
 | `KMS_KEY_NAME` | Production: the Cloud KMS key that wraps every secret's data key, as `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`. `pnpm cli secrets-check` confirms it works |
 | `TELEGRAM_BOT_TOKEN` | From @BotFather. Without it, alerts are only logged. Never commit it or paste it anywhere |
-| `WORKER_ID` | Fire worker only. Stable per container, so a restart takes back its own jobs at once. Defaults to `fire-<hostname>` |
+| `WORKER_ID` | Fire worker only. Stable per container, so a restart takes back its own jobs at once. Also names its heartbeat row. Defaults to `fire-<hostname>` |
+| `SESSION_WORKER_ID` | Names the session worker's heartbeat row. Defaults to `session-<hostname>` |
 | `ZDROFIT_BASE_URL` | Portal origin, for pointing at the mock portal. Defaults to `https://zdrofit.pl` |
 | `DISCOVERY_CLUBS` | Extra clubs to keep in the class list, comma-separated |
 | `RECONNECT_URL` | Adds a Reconnect button to alerts, once phone reconnect exists (M6) |
@@ -81,13 +82,13 @@ Runs periodic work through pg-boss, in Warsaw time:
 | discovery | hourly, and at start | Copies the public schedule into `portal_activities`, and moves pending jobs if a class's time changes |
 | keep-alive | every 20 min, and at start | Checks each live session, keeps rotated cookies, and records a death in `session_ends` with its lifetime. Skips accounts with an armed job |
 | alert-ladder | every minute | For each account's next job within the hour, alerts at T-60/30/15/10/5 while the session is dead, then sends one "all good" |
-| retention | 03:30 | Drops expired Telegram link codes and classes over 30 days old that no job uses |
+| retention | 03:30 | Drops expired Telegram link codes, classes over 30 days old that no job uses, and heartbeat rows of workers silent for a week |
 
-It also long-polls Telegram for the Start link. The fire worker never changes session state, so the session worker is the only writer.
+It also long-polls Telegram for the Start link, and writes a heartbeat every 30 s. The fire worker never changes session state, so the session worker is the only writer.
 
 ## The fire worker
 
-On SIGTERM it hands back jobs more than 2 minutes away and finishes the rest, so a stop can take up to about 2.5 minutes.
+It writes a heartbeat every 15 s, except in the seconds around a send. On SIGTERM it hands back jobs more than 2 minutes away and finishes the rest, so a stop can take up to about 2.5 minutes.
 
 ### How a job fires
 
@@ -102,7 +103,7 @@ On SIGTERM it hands back jobs more than 2 minutes away and finishes the rest, so
 
 | Path | Purpose |
 | --- | --- |
-| `apps/api` | HTTP API |
+| `apps/api` | HTTP API. `GET /healthz` is 200 only while both workers have written a heartbeat in the last 2 minutes, and 503 otherwise |
 | `apps/fire-worker` | Fires registrations. Must never depend on Playwright |
 | `apps/session-worker` | Discovery, keep-alive, alerts, Telegram, assisted login, and the admin CLI. The only app with a browser |
 | `libs/portal` | The only code that knows the portal's URLs and markup |

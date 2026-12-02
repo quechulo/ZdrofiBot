@@ -1,4 +1,4 @@
-import { portalActivities, registrationJobs, telegramLinkCodes, type AnyDatabase } from "@zdrofibot/db";
+import { portalActivities, registrationJobs, telegramLinkCodes, workerHeartbeats, type AnyDatabase } from "@zdrofibot/db";
 import { and, lt, notExists, or, eq, isNotNull } from "drizzle-orm";
 import type { Log } from "./log.js";
 
@@ -35,6 +35,13 @@ export class Retention {
         ),
       )
       .returning({ id: portalActivities.id });
-    this.log.log(`Retention: removed ${codes.length} link code(s) and ${classes.length} old class(es)`);
+    // A recreated container gets a new hostname, so its old row would stay forever.
+    const workers = await this.db
+      .delete(workerHeartbeats)
+      .where(lt(workerHeartbeats.beatAt, new Date(now.getTime() - 7 * DAY)))
+      .returning({ worker: workerHeartbeats.worker });
+    this.log.log(
+      `Retention: removed ${codes.length} link code(s), ${classes.length} old class(es) and ${workers.length} silent worker(s)`,
+    );
   }
 }

@@ -1,5 +1,5 @@
 import { Logger, Module } from "@nestjs/common";
-import { createDb } from "@zdrofibot/db";
+import { createDb, recordHeartbeat } from "@zdrofibot/db";
 import { PgBoss } from "pg-boss";
 import { loadConfig, type SessionWorkerConfig } from "./config.js";
 import { buildServices } from "./services.js";
@@ -43,6 +43,7 @@ type Database = ReturnType<typeof createDb>;
             { name: "retention", cron: "30 3 * * *", run: () => services.retention.run() },
           ],
           services.linker,
+          { beat: () => recordHeartbeat(db, { id: config.workerId, kind: "session" }, new Date()), intervalMs: 30_000 },
           log,
         );
       },

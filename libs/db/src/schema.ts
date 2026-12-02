@@ -213,8 +213,13 @@ export const notifications = pgTable(
   (table) => [uniqueIndex("notifications_once").on(table.portalAccountId, table.jobId, table.rung)],
 );
 
+export const WORKER_KINDS = ["fire", "session"] as const;
+export type WorkerKind = (typeof WORKER_KINDS)[number];
+
+/** One row per worker process. `/healthz` checks the newest beat of each kind. */
 export const workerHeartbeats = pgTable("worker_heartbeats", {
   worker: text("worker").notNull(),
+  kind: text("kind", { enum: WORKER_KINDS }).notNull(),
   beatAt: moment("beat_at").notNull().defaultNow(),
 }, (table) => [primaryKey({ columns: [table.worker] })]);
 

@@ -1,5 +1,5 @@
 import { LocalKeyWrapper, SecretBox } from "@zdrofibot/crypto";
-import { portalAccounts, portalActivities, registrationJobs, users, type AnyDatabase } from "@zdrofibot/db";
+import { portalAccounts, portalActivities, registrationJobs, users, workerHeartbeats, type AnyDatabase } from "@zdrofibot/db";
 import { createTestDb } from "@zdrofibot/db/testing";
 import { MockPortal, type MockClass } from "@zdrofibot/mock-portal";
 import { PortalClient, PortalCookieJar, type StoredState } from "@zdrofibot/portal";
@@ -475,5 +475,17 @@ describe("crashes and shutdown", () => {
     await runOnce(engine("worker-1"));
 
     expect((await jobRow(id)).state).toBe("BOOKED");
+  });
+});
+
+describe("heartbeat", () => {
+  it("records the worker as a fire worker, so /healthz can tell it from the session worker", async () => {
+    const store = new JobStore(db, "fire-vm", FAST.leaseMs);
+    const first = new Date(Date.now() - 30_000);
+    await store.heartbeat(first);
+    await store.heartbeat(new Date(first.getTime() + 15_000));
+    expect(await db.select().from(workerHeartbeats)).toEqual([
+      { worker: "fire-vm", kind: "fire", beatAt: new Date(first.getTime() + 15_000) },
+    ]);
   });
 });

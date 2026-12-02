@@ -3,6 +3,11 @@ import { keyWrapperSettings, type KeyWrapperSettings } from "@zdrofibot/crypto";
 import { DEFAULT_USER_AGENT, PORTAL_ORIGIN } from "@zdrofibot/portal";
 
 export interface SessionWorkerConfig {
+  /**
+   * Names this worker's heartbeat row. Not WORKER_ID: locally both workers read
+   * the same .env, and sharing a row would hide one of them.
+   */
+  workerId: string;
   databaseUrl: string;
   /** Cloud KMS in production, a local key in development. */
   keys: KeyWrapperSettings;
@@ -29,6 +34,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
 
 export function loadConfig(env: NodeJS.ProcessEnv): SessionWorkerConfig {
   return {
+    workerId: env.SESSION_WORKER_ID || `session-${os.hostname()}`,
     databaseUrl: required(env, "DATABASE_URL"),
     keys: keyWrapperSettings(env),
     portalOrigin: env.ZDROFIT_BASE_URL ?? PORTAL_ORIGIN,

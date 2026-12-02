@@ -1,4 +1,4 @@
-import { portalActivities, registrationJobs, workerHeartbeats, type AnyDatabase } from "@zdrofibot/db";
+import { portalActivities, recordHeartbeat, registrationJobs, type AnyDatabase } from "@zdrofibot/db";
 import type { JobState } from "@zdrofibot/scheduling";
 import { and, asc, eq, gt, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 
@@ -193,10 +193,7 @@ export class JobStore {
       .limit(limit);
   }
 
-  async heartbeat(now: Date): Promise<void> {
-    await this.db
-      .insert(workerHeartbeats)
-      .values({ worker: this.workerId, beatAt: now })
-      .onConflictDoUpdate({ target: workerHeartbeats.worker, set: { beatAt: now } });
+  heartbeat(now: Date): Promise<void> {
+    return recordHeartbeat(this.db, { id: this.workerId, kind: "fire" }, now);
   }
 }

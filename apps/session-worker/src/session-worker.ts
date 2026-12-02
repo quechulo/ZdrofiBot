@@ -12,6 +12,11 @@ export interface ScheduledTask {
   onBoot?: boolean;
 }
 
+export interface Heartbeat {
+  beat: () => Promise<void>;
+  intervalMs: number;
+}
+
 /**
  * Periodic work through pg-boss, so a schedule fires once even if a second
  * worker ever runs, and survives restarts. The fire path never goes through pg-boss.
@@ -19,11 +24,13 @@ export interface ScheduledTask {
 export class SessionWorker {
   private readonly polling = new AbortController();
   private pollingDone: Promise<void> | undefined;
+  private heartbeatTimer: NodeJS.Timeout | undefined;
 
   constructor(
-    private readonly boss: PgBoss,
+    private readonly boss: Pick<PgBoss, "on" | "start" | "createQueue" | "schedule" | "work" | "stop">,
     private readonly tasks: ScheduledTask[],
     private readonly linker: TelegramLinker | null,
+    private readonly heartbeat: Heartbeat,
     private readonly log: Log,
   ) {}
 
@@ -43,6 +50,18 @@ export class SessionWorker {
     }
   }
 
+  /**
+   * On its own timer rather than through pg-boss: cron's one-minute resolution
+   * would leave a 2-minute staleness limit no margin.
+   */
+  private async beat(): Promise<void> {
+    try {
+      await this.heartbeat.beat();
+    } catch (error) {
+      this.log.error(`Heartbeat failed: ${describeError(error)}`);
+    }
+  }
+
   async start(): Promise<void> {
     this.boss.on("error", (error) => this.log.error(`pg-boss: ${describeError(error)}`));
     await this.boss.start();
@@ -56,10 +75,13 @@ export class SessionWorker {
       for (const task of this.tasks.filter((candidate) => candidate.onBoot)) await this.runTask(task);
     })();
     if (this.linker) this.pollingDone = this.linker.poll(this.polling.signal);
+    await this.beat();
+    this.heartbeatTimer = setInterval(() => void this.beat(), this.heartbeat.intervalMs);
     this.log.log(`Scheduled ${this.tasks.map((task) => `${task.name} (${task.cron})`).join(", ")}`);
   }
 
   async stop(): Promise<void> {
+    clearInterval(this.heartbeatTimer);
     this.polling.abort();
     await this.pollingDone;
     await this.boss.stop({ graceful: true, timeout: 30_000 });
