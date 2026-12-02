@@ -127,6 +127,41 @@ docker run --rm --init --security-opt seccomp=deploy/seccomp-chromium.json zdrof
 
 It passes only when the renderers run inside the sandbox and Chromium refuses every probed page with `ERR_BLOCKED_BY_ADMINISTRATOR`.
 
+## Production stack
+
+`deploy/compose.yaml` runs everything on one machine. The values come from an env file, which on the VM lives on tmpfs and is filled from Secret Manager at boot. The comment at the top of the file lists them. Each service gets only the variables it needs.
+
+```sh
+docker compose -f deploy/compose.yaml --env-file /run/zdrofibot/env up -d --build
+```
+
+| Service | Role |
+| --- | --- |
+| `postgres` | Data, on the `pgdata` volume. Not published. On first start, `deploy/postgres-init` creates the database roles below |
+| `migrate` | Runs `cli migrate` as `zb_migrator` and exits. The apps start only after it succeeds, so every deploy migrates first |
+| `fire-worker` | `WORKER_ID=fire-vm`. Read-only filesystem. Gets 3 minutes to finish jobs when stopped |
+| `session-worker` | Chromium's sandbox: Playwright's seccomp profile plus `SYS_CHROOT`, its only capability. Profiles on the `profiles` volume |
+| `api` | Connects as `zb_api`. Read-only filesystem, and only on internal networks: no internet, and no cloud metadata server |
+| `caddy` | The only published port, 443. Let's Encrypt through TLS-ALPN; `CADDY_TLS=internal` uses Caddy's own CA instead |
+
+Every container runs with `no-new-privileges`. The apps drop all Linux capabilities, logs rotate, and memory is capped to fit an e2-medium.
+
+### Database roles
+
+Each service connects as its own role, and nothing logs in as a superuser over the network.
+
+| Role | Used by | Can |
+| --- | --- | --- |
+| `postgres` | You, for maintenance | Everything, but only through `docker compose exec postgres psql -U postgres zdrofibot` |
+| `zb_migrator` | `migrate` | Owns the database and every table |
+| `zb_worker` | Both workers and the admin CLI | Read and write rows in every table, but not create, change or drop tables. Owns the `pgboss` schema, where the job queue adds its own tables |
+| `zb_api` | `api` | Exactly `API_GRANTS` in `libs/db/src/roles.ts`. `secret_blobs` is never on it |
+| `zb_readonly` | Backups, and you when looking around | Read everything. It has no password, so it too logs in only through `docker compose exec` |
+
+`cli migrate` resets `zb_worker` and `zb_api` after every migration: the worker to every table, the API to exactly its allowlist, so a new table stays out of the API's reach until it's listed. Anything granted by hand is taken back. Each password is random hex (`openssl rand -hex 32`) and is its own secret. To change one, run `ALTER ROLE ... PASSWORD` as `postgres` and update the secret.
+
+Development keeps one superuser (`compose.dev.yaml`), where none of these roles exist and `migrate` changes no permissions.
+
 ## Layout
 
 | Path | Purpose |

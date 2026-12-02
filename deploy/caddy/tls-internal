@@ -1,0 +1,2 @@
+# Caddy's own local CA, for trying the stack without a public hostname.
+tls internal

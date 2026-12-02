@@ -192,8 +192,9 @@ async function main() {
   if (command === "browser-check") return browserCheck();
   const config = loadConfig(process.env);
   if (command === "migrate") {
-    await migrateDatabase(config.databaseUrl);
-    return console.log("Migrations applied.");
+    const { roles } = await migrateDatabase(config.databaseUrl);
+    console.log("Migrations applied.");
+    return console.log(roles.length ? `Permissions reset for ${roles.join(", ")}.` : "No app roles here, so permissions are left as they are.");
   }
   if (command === "secrets-check") return secretsCheck(config.keys);
 

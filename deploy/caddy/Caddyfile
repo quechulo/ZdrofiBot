@@ -1,0 +1,18 @@
+{
+	# Only 443 is published, so there's nothing to redirect from port 80.
+	auto_https disable_redirects
+}
+
+{$SITE_HOST} {
+	# tls-acme in production, tls-internal for the local check (CADDY_TLS).
+	import tls-{$CADDY_TLS:acme}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	reverse_proxy api:3000
+}

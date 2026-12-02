@@ -1,5 +1,5 @@
 import { Logger, Module } from "@nestjs/common";
-import { createDb, recordHeartbeat } from "@zdrofibot/db";
+import { createDb, PGBOSS_SCHEMA, recordHeartbeat, schemaExists } from "@zdrofibot/db";
 import { PgBoss } from "pg-boss";
 import { loadConfig, type SessionWorkerConfig } from "./config.js";
 import { buildServices } from "./services.js";
@@ -27,13 +27,18 @@ type Database = ReturnType<typeof createDb>;
     {
       provide: SessionWorker,
       inject: [CONFIG, DATABASE],
-      useFactory: (config: SessionWorkerConfig, { db }: Database) => {
+      useFactory: async (config: SessionWorkerConfig, { db }: Database) => {
         const log = new Logger("session");
         const services = buildServices(db, config, log);
         log.log(`Secrets protected by ${services.keyDescription}`);
         if (!services.telegram) log.warn("TELEGRAM_BOT_TOKEN is not set, so alerts are only logged");
         // pg-boss needs Neon's direct endpoint, not the pooler.
-        const boss = new PgBoss({ connectionString: config.databaseUrl, application_name: "session-worker" });
+        // In production the schema is made in advance for the worker's role,
+        // which may not create schemas, and Postgres refuses even
+        // CREATE SCHEMA IF NOT EXISTS without that right. So ask pg-boss to
+        // create it only where it's missing, as in development.
+        const createSchema = !(await schemaExists(db, PGBOSS_SCHEMA));
+        const boss = new PgBoss({ connectionString: config.databaseUrl, application_name: "session-worker", schema: PGBOSS_SCHEMA, createSchema });
         return new SessionWorker(
           boss,
           [

@@ -1,0 +1,6 @@
+# Let's Encrypt through the TLS-ALPN challenge, on port 443 only.
+tls {
+	issuer acme {
+		disable_http_challenge
+	}
+}

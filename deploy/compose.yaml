@@ -1,0 +1,165 @@
+# Production stack: one VM, one compose project. From the repository root:
+#   docker compose -f deploy/compose.yaml --env-file /run/zdrofibot/env up -d --build
+#
+# The env file (kept on tmpfs, filled from Secret Manager at boot) holds:
+#   POSTGRES_PASSWORD     superuser, set at first start; it can't log in over
+#                         the network, so maintenance is
+#                         docker compose exec postgres psql -U postgres zdrofibot
+#   MIGRATOR_DB_PASSWORD  zb_migrator: owns the tables, used only by migrate
+#   WORKER_DB_PASSWORD    zb_worker: both workers, rows only, no table changes
+#   API_DB_PASSWORD       zb_api: the API's allowlist, never secrets
+#   SITE_HOST           the public hostname, such as 34-118-1-2.sslip.io
+#   KMS_KEY_NAME        the key that wraps every secret
+#   TELEGRAM_BOT_TOKEN  the production bot
+# Passwords go into connection URLs, so use hex (openssl rand -hex 32).
+# Each service gets only the variables it needs.
+
+name: zdrofibot
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+x-app: &app
+  <<: *service
+  cap_drop: [ALL]
+  depends_on:
+    postgres: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
+
+# Roles from deploy/postgres-init; their table access is in libs/db/src/roles.ts.
+x-worker-db: &worker-db postgres://zb_worker:${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD}@postgres:5432/zdrofibot
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: zdrofibot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      # Read only by the init script, on an empty volume.
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?set API_DB_PASSWORD}
+    volumes:
+      # Postgres 18 keeps a versioned folder under /var/lib/postgresql.
+      - pgdata:/var/lib/postgresql
+      # Runs once, on an empty volume: creates the roles.
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [db]
+    healthcheck:
+      # Over TCP: while the init script runs, Postgres listens only on its
+      # socket, and a socket check would pass too early.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d zdrofibot"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+
+  # Applies migrations and resets the app roles' grants, then exits. The apps
+  # start only after it succeeds, so every deploy migrates first.
+  migrate:
+    <<: *service
+    image: zdrofibot/session-worker
+    build: &session-build { context: .., dockerfile: deploy/Dockerfile, target: session-worker }
+    command: ["node", "dist/cli.js", "migrate"]
+    restart: "no"
+    cap_drop: [ALL]
+    environment:
+      DATABASE_URL: postgres://zb_migrator:${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD}@postgres:5432/zdrofibot
+    networks: [db]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  fire-worker:
+    <<: *app
+    image: zdrofibot/fire-worker
+    build: { context: .., dockerfile: deploy/Dockerfile, target: fire-worker }
+    environment:
+      DATABASE_URL: *worker-db
+      KMS_KEY_NAME: ${KMS_KEY_NAME:-}
+      # Stable, so a restarted worker takes back its own jobs at once.
+      WORKER_ID: fire-vm
+    networks: [db, egress]
+    read_only: true
+    tmpfs: [/tmp]
+    # On SIGTERM it finishes jobs due within 2 minutes; never cut that short.
+    stop_grace_period: 3m
+    mem_limit: 256m
+
+  session-worker:
+    <<: *app
+    image: zdrofibot/session-worker
+    build: *session-build
+    environment:
+      DATABASE_URL: *worker-db
+      KMS_KEY_NAME: ${KMS_KEY_NAME:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      DISCOVERY_CLUBS: ${DISCOVERY_CLUBS:-}
+      SESSION_WORKER_ID: session-vm
+    volumes:
+      # Login browser profiles keep Google's cookies between logins.
+      - profiles:/data/profiles
+    # Chromium's sandbox needs user namespaces, which Docker's default seccomp
+    # profile forbids; this is Docker's default plus clone, setns and unshare.
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./seccomp-chromium.json
+    # The sandbox also shuts each renderer into an empty directory with chroot.
+    cap_add: [SYS_CHROOT]
+    # edge: Caddy reaches the noVNC screen here for phone logins (M6.2).
+    networks: [db, edge, egress]
+    stop_grace_period: 1m
+    mem_limit: 1536m
+
+  api:
+    <<: *app
+    image: zdrofibot/api
+    build: { context: .., dockerfile: deploy/Dockerfile, target: api }
+    environment:
+      # Its own role: exactly the tables in libs/db/src/roles.ts, never secrets.
+      DATABASE_URL: postgres://zb_api:${API_DB_PASSWORD:?set API_DB_PASSWORD}@postgres:5432/zdrofibot
+    # Internal networks only: no internet, and no cloud metadata server, so it
+    # can't use the VM's credentials.
+    networks: [db, edge]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
+
+  caddy:
+    <<: *service
+    image: caddy:2.10-alpine
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST}
+      # acme in production; the local check uses internal.
+      CADDY_TLS: ${CADDY_TLS:-acme}
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    # The only published port. Certificates come through TLS-ALPN on 443 itself.
+    ports: ["443:443"]
+    networks: [edge, egress]
+    depends_on: [api]
+    mem_limit: 128m
+
+networks:
+  # Postgres and its clients only; no route out.
+  db: { internal: true }
+  # Caddy to the API and the login screen; no route out.
+  edge: { internal: true }
+  egress: {}
+
+volumes:
+  pgdata:
+  profiles:
+  caddy_data:
+  caddy_config:
