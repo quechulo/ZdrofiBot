@@ -1,0 +1,16 @@
+# An allowlist: the build sees only what it needs. Above all, never .env,
+# .state/ or recon/.out, which hold live session data.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps/
+!libs/
+!test/
+!deploy/chromium-policy.json
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.env
+**/.env.*

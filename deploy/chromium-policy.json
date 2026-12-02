@@ -1,0 +1,21 @@
+{
+  "DeveloperToolsAvailability": 1,
+  "PasswordManagerEnabled": false,
+  "URLBlocklist": [
+    "file://*",
+    "chrome://*",
+    "devtools://*",
+    "javascript://*"
+  ],
+  "DownloadRestrictions": 3,
+  "ExtensionInstallBlocklist": [
+    "*"
+  ],
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "IncognitoModeAvailability": 1,
+  "BrowserGuestModeEnabled": false,
+  "PrintingEnabled": false
+}

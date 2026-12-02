@@ -23,12 +23,14 @@ import { and, asc, desc, eq, gt, ilike, inArray, lte, sql } from "drizzle-orm";
 import { loadConfig } from "./config.js";
 import { findActivity } from "./discovery.js";
 import type { Log } from "./log.js";
+import { checkBrowser } from "./login/browser-check.js";
 import { ProfileInUseError } from "./login/browser.js";
 import { buildServices } from "./services.js";
 
 const HELP = `Commands:
   migrate                                   apply database migrations
   secrets-check                             seal and open a test value with the configured master key
+  browser-check                             prove the login browser is sandboxed and locked down (server image)
   add-user --name <n> --login <email> --club <slug>
   set-password [--user <id>]                store the portal password, encrypted, to pre-fill logins
   login [--force] [--user <id>]             log in in a browser window; the session is stored directly
@@ -161,9 +163,33 @@ async function secretsCheck(settings: Parameters<typeof createKeyWrapper>[0]): P
   console.log(`${description}: sealed and opened a test value in ${Math.round(performance.now() - started)} ms.`);
 }
 
+/** Needs no database or settings, so it runs in a bare container. */
+async function browserCheck(): Promise<void> {
+  if (process.platform === "linux" && !process.env.DISPLAY) {
+    fail("No display. Run it as: xvfb-run -a node dist/cli.js browser-check");
+  }
+  let result: Awaited<ReturnType<typeof checkBrowser>>;
+  try {
+    result = await checkBrowser();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/sandbox/i.test(message)) {
+      return fail("Chromium's sandbox couldn't start. Run the container with --security-opt seccomp=deploy/seccomp-chromium.json.");
+    }
+    return fail(`Chromium didn't start: ${message.split("\n")[0]}`);
+  }
+  console.log(`  sandbox      ${result.sandboxed === null ? "can't tell outside Linux" : result.sandboxed ? "on" : "OFF"}`);
+  for (const page of result.pages) console.log(`  ${page.blocked ? "blocked" : "OPEN   "}      ${page.url} (${page.detail})`);
+  if (result.sandboxed !== true || result.pages.some((page) => !page.blocked)) {
+    fail("The browser isn't locked down. Outside the server image this is expected: the policy isn't installed.");
+  }
+  console.log("Locked down.");
+}
+
 async function main() {
   const [command] = positionals;
   if (!command || command === "help") return console.log(HELP);
+  if (command === "browser-check") return browserCheck();
   const config = loadConfig(process.env);
   if (command === "migrate") {
     await migrateDatabase(config.databaseUrl);

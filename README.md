@@ -99,6 +99,34 @@ It writes a heartbeat every 15 s, except in the seconds around a send. On SIGTER
 5. "Not open yet" is retried, up to 3 POSTs in total. No answer, or one it can't read, goes to `VERIFYING`. It then reads the class page from the same session. If the class is open with seats left and not booked, it may send one more POST, which is safe because the portal treats a repeat as a no-op.
 6. A job whose worker died mid-fire is only checked, never sent again. A job found more than 2 minutes after T becomes `MISSED`.
 
+## Docker images
+
+`deploy/Dockerfile` builds all three apps from one build stage. Run it from the repository root. `.dockerignore` is an allowlist, so `.env`, `.state/` and `recon/.out` never reach the build.
+
+```sh
+docker build -f deploy/Dockerfile --target fire-worker -t zdrofibot/fire-worker .
+docker build -f deploy/Dockerfile --target api -t zdrofibot/api .
+docker build -f deploy/Dockerfile --target session-worker -t zdrofibot/session-worker .
+```
+
+Each image holds one app's `dist` and its production dependencies only (`pnpm deploy`). The code is owned by root, and the app runs as `node` or `pwuser`.
+
+The session worker is built on Playwright's image, with Xvfb, x11vnc and noVNC for logins from a phone:
+- **The Chromium sandbox stays on.** Docker's default seccomp profile blocks the user namespaces it needs, so the container needs `--security-opt seccomp=deploy/seccomp-chromium.json`. That file is Playwright's profile ([`utils/docker/seccomp_profile.json`](https://github.com/microsoft/playwright/blob/v1.63.0/utils/docker/seccomp_profile.json) at v1.63.0): Docker's default plus `clone`, `setns` and `unshare`.
+- **A managed policy** (`deploy/chromium-policy.json`) blocks `file://`, `chrome://`, `devtools://` and `javascript:` URLs. It also turns off the password manager, downloads and extensions.
+  - DevTools are kept out by blocking `devtools://`, so F12 opens nothing. `DeveloperToolsAvailability: 2` is not an option: it also cuts Playwright off from the browser, and the login hangs.
+  - Playwright's Chromium is Chrome for Testing, so the policy goes in `/etc/opt/chrome_for_testing/policies/managed/`.
+  - Headless Chromium ignores the policy, so logins run headed on Xvfb.
+
+To prove both in a built image:
+
+```sh
+docker run --rm --init --security-opt seccomp=deploy/seccomp-chromium.json zdrofibot/session-worker \
+  xvfb-run -a node dist/cli.js browser-check
+```
+
+It passes only when the renderers run inside the sandbox and Chromium refuses every probed page with `ERR_BLOCKED_BY_ADMINISTRATOR`.
+
 ## Layout
 
 | Path | Purpose |
@@ -111,6 +139,7 @@ It writes a heartbeat every 15 s, except in the seconds around a send. On SIGTER
 | `libs/db` | Schema and migrations. `@zdrofibot/db/testing` gives tests an in-memory Postgres |
 | `libs/crypto` | Envelope encryption for secrets |
 | `libs/sessions` | Reads and writes encrypted portal sessions |
+| `deploy` | Dockerfile, Chromium policy and seccomp profile; compose and scripts follow |
 | `test/mock-portal` | Fake portal for tests, rendering real markup from `fixtures/` |
 | `recon/` | Throwaway probes. See `recon/README.md` |
 

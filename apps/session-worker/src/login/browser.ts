@@ -59,6 +59,12 @@ export async function lockDownProfile(profileDir: string): Promise<void> {
   await fs.writeFile(file, JSON.stringify(preferences), { mode: 0o600 });
 }
 
+/**
+ * Launch options every login browser shares. Playwright turns Chromium's sandbox
+ * off by default; here it stays on, because a stranger's page runs in it.
+ */
+export const CHROMIUM_LAUNCH = { chromiumSandbox: true } as const;
+
 export function isPortalUrl(url: string, portalHost: string): boolean {
   try {
     const parsed = new URL(url);
@@ -74,8 +80,8 @@ export function isPortalUrl(url: string, portalHost: string): boolean {
  * real user agent. No stealth, and nothing here ticks the captcha.
  *
  * Top-level navigations may only go to the portal. reCAPTCHA runs in iframes, so
- * it isn't affected. DevTools and chrome:// URLs need a managed policy and are
- * locked in the server container (M6), where someone else drives the browser.
+ * it isn't affected. DevTools and chrome:// URLs need a managed policy, which the
+ * server image installs (deploy/chromium-policy.json); `cli browser-check` proves it.
  */
 export async function launchLoginBrowser(profileDir: string, options: LoginBrowserOptions): Promise<BrowserContext> {
   if (await profileInUse(profileDir)) throw new ProfileInUseError();
@@ -83,6 +89,7 @@ export async function launchLoginBrowser(profileDir: string, options: LoginBrows
   // Loaded only when a login starts, so the worker doesn't pay for it otherwise.
   const { chromium } = await import("playwright");
   const context = await chromium.launchPersistentContext(profileDir, {
+    ...CHROMIUM_LAUNCH,
     headless: options.headless,
     viewport: { width: 1280, height: 900 },
     // The caller handles Ctrl+C, so it can clear cookies before the browser closes.
