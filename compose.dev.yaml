@@ -1,4 +1,4 @@
-# Local Postgres for development. Production uses Neon.
+# Local Postgres for development. Production runs its own (deploy/compose.yaml).
 #   pnpm dev:db        start it
 #   pnpm db:migrate    apply migrations
 services:

@@ -162,6 +162,19 @@ Each service connects as its own role, and nothing logs in as a superuser over t
 
 Development keeps one superuser (`compose.dev.yaml`), where none of these roles exist and `migrate` changes no permissions.
 
+### Running it on the Mac
+
+`deploy/compose.local.yaml` runs the same stack locally, to check it before the VM. Its project and volumes are separate, so it never touches the development database. It uses the local key from `.env` instead of KMS and Caddy's own certificate, and it listens only on `127.0.0.1:8443`.
+
+```sh
+deploy/local-env.sh   # once: random role passwords in deploy/.env.local
+docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml \
+  --env-file .env --env-file deploy/.env.local up -d --build
+curl -k https://localhost:8443/healthz
+```
+
+It uses the Telegram bot from `.env`, so stop the workers you started with `pnpm` first. Two workers polling one bot take each other's messages. Run CLI commands inside the container with `docker compose ... exec session-worker node dist/cli.js <command>`. To remove it with its data, use `down -v`.
+
 ## Layout
 
 | Path | Purpose |

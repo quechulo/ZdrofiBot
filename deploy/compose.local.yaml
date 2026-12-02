@@ -1,0 +1,30 @@
+# The production stack on this Mac, to check it before the VM. From the repository root:
+#   deploy/local-env.sh     once: writes deploy/.env.local with random passwords
+#   docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml \
+#     --env-file .env --env-file deploy/.env.local up -d --build
+#   curl -k https://localhost:8443/healthz
+#
+# Differences from production: its own project and volumes, so nothing touches
+# the development database; the local key from .env instead of KMS; Caddy's own
+# certificate; and port 443 reachable only from this Mac, as 8443.
+#
+# It uses .env's Telegram bot, so stop the workers started with pnpm first: two
+# workers polling one bot take each other's messages.
+
+name: zdrofibot-local
+
+x-local-key: &local-key
+  NODE_ENV: development
+  KMS_KEY_NAME: ""
+  SECRETS_LOCAL_KEK: ${SECRETS_LOCAL_KEK:?set SECRETS_LOCAL_KEK in .env}
+
+services:
+  fire-worker:
+    environment: *local-key
+  session-worker:
+    environment: *local-key
+  caddy:
+    environment:
+      CADDY_TLS: internal
+    # Production publishes 443 on every interface; here, this Mac only.
+    ports: !override ["127.0.0.1:8443:443"]
