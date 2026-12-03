@@ -4,6 +4,7 @@ import type { SessionVault } from "@zdrofibot/sessions";
 import { and, asc, eq, gt, inArray, like, lte } from "drizzle-orm";
 import type { KeepAlive } from "./keep-alive.js";
 import type { Log } from "./log.js";
+import { DESK_LOGIN, type ReconnectLinks } from "./reconnect-links.js";
 import type { Notifier, OutgoingMessage } from "./telegram/notifier.js";
 
 /** Minutes before opening. Each is sent once, and only while the problem lasts. */
@@ -31,8 +32,8 @@ const formatClassTime = new Intl.DateTimeFormat("en-GB", {
 });
 
 export interface LadderOptions {
-  /** Assisted login's page, once it exists (M4). */
-  reconnectUrl: string | null;
+  /** Makes each alert's own Reconnect link; null where logins happen at the Mac. */
+  reconnectLinks: ReconnectLinks | null;
 }
 
 /**
@@ -97,14 +98,19 @@ export class AlertLadder {
     return (await this.keepAlive.checkAccount(accountId, now)) !== "ended";
   }
 
-  /** Inserts the rung first, so a restart can't send it twice. A failed send frees it for the next minute. */
-  private async sendOnce(job: Upcoming, rung: string, message: OutgoingMessage): Promise<void> {
+  /**
+   * Inserts the rung first, so a restart can't send it twice. A failed send
+   * frees it for the next minute. The message is built only once the rung is
+   * claimed, so a rung already sent never makes another link.
+   */
+  private async sendOnce(job: Upcoming, rung: string, build: () => Promise<OutgoingMessage>): Promise<void> {
     const [claimed] = await this.db
       .insert(notifications)
       .values({ portalAccountId: job.accountId, jobId: job.jobId, rung, channel: this.notifier.channel })
       .onConflictDoNothing()
       .returning({ id: notifications.id });
     if (!claimed) return;
+    const message = await build();
     const result = await this.notifier.send(job.userId, message);
     if (result === "failed") {
       await this.db.delete(notifications).where(eq(notifications.id, claimed.id));
@@ -115,12 +121,13 @@ export class AlertLadder {
 
   private async alert(job: Upcoming, rung: string, minutesLeft: number): Promise<void> {
     const minutes = Math.max(1, Math.round(minutesLeft));
-    const login = this.options.reconnectUrl
-      ? "Tap Reconnect to log in again."
-      : "Run pnpm cli login on your Mac to log in again.";
-    await this.sendOnce(job, rung, {
-      text: `⚠️ ${job.name}, ${formatClassTime.format(job.startsAt)}: registration opens in ${minutes} min, but the portal session has ended. ${login}`,
-      ...(this.options.reconnectUrl ? { button: { text: "Reconnect", url: this.options.reconnectUrl } } : {}),
+    const links = this.options.reconnectLinks;
+    await this.sendOnce(job, rung, async () => {
+      const lead = `⚠️ ${job.name}, ${formatClassTime.format(job.startsAt)}: registration opens in ${minutes} min, but the portal session has ended.`;
+      if (!links) return { text: `${lead} ${DESK_LOGIN}` };
+      // Each alert gets its own link, so an older message's link may be used up or expired.
+      const url = await links(job.accountId);
+      return { text: `${lead} Tap Reconnect to log in again.`, button: { text: "Reconnect", url } };
     });
   }
 
@@ -131,8 +138,8 @@ export class AlertLadder {
       .where(and(eq(notifications.jobId, job.jobId), like(notifications.rung, "T-%")))
       .limit(1);
     if (alerted.length === 0) return;
-    await this.sendOnce(job, RESOLVED, {
+    await this.sendOnce(job, RESOLVED, async () => ({
       text: `✅ All good: the session works again, and ${job.name}, ${formatClassTime.format(job.startsAt)} will be booked as planned.`,
-    });
+    }));
   }
 }

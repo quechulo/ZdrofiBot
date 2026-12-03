@@ -16,8 +16,11 @@ export interface SessionWorkerConfig {
   /** Without it, alerts are only logged. */
   telegramToken: string | null;
   telegramApiBase: string;
-  /** Shown as a button on alerts once assisted login exists (M4). */
-  reconnectUrl: string | null;
+  /**
+   * Where phones reach the login page, such as https://34-118-1-2.sslip.io.
+   * With it, alerts and /login carry a one-time Reconnect link
+   */
+  publicUrl: string | null;
   /** Clubs to keep in the schedule copy besides the accounts' home clubs. */
   extraClubs: string[];
   /** One Chromium profile per account for assisted login. Outside the repo. */
@@ -32,6 +35,18 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
+/** The login page's cookie only works over HTTPS, and links carry no path of their own. */
+function httpsOrigin(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`PUBLIC_URL is not a URL: ${value}`);
+  }
+  if (url.protocol !== "https:") throw new Error("PUBLIC_URL must start with https://");
+  return url.origin;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): SessionWorkerConfig {
   return {
     workerId: env.SESSION_WORKER_ID || `session-${os.hostname()}`,
@@ -41,7 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): SessionWorkerConfig {
     userAgent: env.PORTAL_USER_AGENT ?? DEFAULT_USER_AGENT,
     telegramToken: env.TELEGRAM_BOT_TOKEN || null,
     telegramApiBase: env.TELEGRAM_API_BASE ?? "https://api.telegram.org",
-    reconnectUrl: env.RECONNECT_URL || null,
+    publicUrl: env.PUBLIC_URL ? httpsOrigin(env.PUBLIC_URL) : null,
     extraClubs: (env.DISCOVERY_CLUBS ?? "")
       .split(",")
       .map((club) => club.trim())

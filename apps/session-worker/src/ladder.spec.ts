@@ -1,7 +1,9 @@
+import { hashToken, reconnectLinks as linksTable } from "@zdrofibot/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addActivity, addJob, addUser, createWorld, MINUTE, type TestWorld } from "../test/support.js";
 import { KeepAlive } from "./keep-alive.js";
 import { AlertLadder } from "./ladder.js";
+import { reconnectLinks } from "./reconnect-links.js";
 import type { Notifier, OutgoingMessage, SendResult } from "./telegram/notifier.js";
 
 class FakeNotifier implements Notifier {
@@ -26,9 +28,9 @@ let world: TestWorld;
 let notifier: FakeNotifier;
 let user: { userId: string; accountId: string };
 
-function ladder(reconnectUrl: string | null = null) {
+function ladder(publicUrl: string | null = null) {
   const keepAlive = new KeepAlive(world.db, world.vault, world.portalOptions, world.log);
-  return new AlertLadder(world.db, world.vault, keepAlive, notifier, { reconnectUrl }, world.log);
+  return new AlertLadder(world.db, world.vault, keepAlive, notifier, { reconnectLinks: reconnectLinks(world.db, publicUrl) }, world.log);
 }
 
 /** Puts the session in a known state, as seen at `checkedAt`. */
@@ -128,9 +130,31 @@ describe("AlertLadder", () => {
     expect(notifier.texts[0]).toContain("Pilates");
   });
 
-  it("adds a Reconnect button when assisted login exists", async () => {
+  it("says to log in at the Mac where there's no public login page", async () => {
     await sessionIs("dead", at(90));
-    await ladder("https://bot.example/reconnect").run(at(59));
-    expect(notifier.sent[0]!.message.button).toEqual({ text: "Reconnect", url: "https://bot.example/reconnect" });
+    await ladder().run(at(59));
+    expect(notifier.sent[0]!.message.button).toBeUndefined();
+    expect(notifier.texts[0]).toContain("pnpm cli login");
+    expect(await world.db.select().from(linksTable)).toHaveLength(0);
+  });
+
+  it("gives every alert its own one-time link, stored only hashed", async () => {
+    await sessionIs("dead", at(90));
+    const run = ladder("https://bot.example");
+    for (const minutes of [59, 58, 57, 29]) await run.run(at(minutes));
+
+    const urls = notifier.sent.map((entry) => entry.message.button!.url);
+    expect(urls).toHaveLength(2);
+    expect(new Set(urls).size).toBe(2);
+    for (const url of urls) expect(url).toMatch(/^https:\/\/bot\.example\/r\/[A-Za-z0-9_-]{43}$/);
+    // Minutes 58 and 57 found the rung already sent, so they made no link.
+    const stored = await world.db.select().from(linksTable);
+    expect(stored).toHaveLength(2);
+    const token = urls[0]!.split("/r/")[1]!;
+    expect(stored.map((row) => row.tokenHash)).toContain(hashToken(token));
+    expect(JSON.stringify(stored)).not.toContain(token);
+    const first = stored.find((row) => row.tokenHash === hashToken(token))!;
+    expect(first.expiresAt.getTime() - first.createdAt.getTime()).toBe(15 * MINUTE);
+    expect(first.portalAccountId).toBe(user.accountId);
   });
 });

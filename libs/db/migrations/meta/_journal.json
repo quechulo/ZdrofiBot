@@ -36,6 +36,13 @@
       "when": 1796111582730,
       "tag": "0004_worker_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796255980831,
+      "tag": "0005_reconnect",
+      "breakpoints": true
     }
   ]
 }

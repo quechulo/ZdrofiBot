@@ -7,6 +7,7 @@ import { KeepAlive } from "./keep-alive.js";
 import { AlertLadder } from "./ladder.js";
 import type { Log } from "./log.js";
 import { AssistedLogin } from "./login/assisted-login.js";
+import { reconnectLinks } from "./reconnect-links.js";
 import { Retention } from "./retention.js";
 import { TelegramClient } from "./telegram/client.js";
 import { TelegramLinker } from "./telegram/linker.js";
@@ -20,6 +21,7 @@ export function buildServices(db: AnyDatabase, config: SessionWorkerConfig, log:
   const telegram = config.telegramToken ? new TelegramClient(config.telegramToken, config.telegramApiBase) : null;
   const notifier: Notifier = telegram ? new TelegramNotifier(db, telegram, log) : new LogNotifier(log);
   const keepAlive = new KeepAlive(db, vault, portal, log);
+  const links = reconnectLinks(db, config.publicUrl);
   return {
     vault,
     /** Which master key protects the secrets, for logs. */
@@ -27,7 +29,7 @@ export function buildServices(db: AnyDatabase, config: SessionWorkerConfig, log:
     telegram,
     keepAlive,
     discovery: new Discovery(db, { ...portal, extraClubs: config.extraClubs }, log),
-    ladder: new AlertLadder(db, vault, keepAlive, notifier, { reconnectUrl: config.reconnectUrl }, log),
+    ladder: new AlertLadder(db, vault, keepAlive, notifier, { reconnectLinks: links }, log),
     retention: new Retention(db, log),
     login: new AssistedLogin(
       db,
@@ -36,6 +38,6 @@ export function buildServices(db: AnyDatabase, config: SessionWorkerConfig, log:
       { portalOrigin: config.portalOrigin, profilesDir: config.profilesDir, headless: config.loginHeadless },
       log,
     ),
-    linker: telegram ? new TelegramLinker(db, telegram, log) : null,
+    linker: telegram ? new TelegramLinker(db, telegram, log, { keepAlive, vault, links }) : null,
   };
 }

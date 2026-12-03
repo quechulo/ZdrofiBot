@@ -1,10 +1,12 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { telegramLinkCodes, users } from "@zdrofibot/db";
+import { hashToken, reconnectLinks as linksTable, telegramLinkCodes, users } from "@zdrofibot/db";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addUser, createWorld, MINUTE, type TestWorld } from "../../test/support.js";
 import { TelegramClient, TelegramError, type TelegramUpdate } from "./client.js";
+import { KeepAlive } from "../keep-alive.js";
+import { reconnectLinks } from "../reconnect-links.js";
 import { REPLIES, TelegramLinker } from "./linker.js";
 import { TelegramNotifier } from "./notifier.js";
 
@@ -67,6 +69,14 @@ const start = (text: string, updateId = 1, chatType = "private"): TelegramUpdate
   message: { message_id: updateId, text, chat: { id: 777, type: chatType } },
 });
 const codeOf = (link: string) => new URL(link).searchParams.get("start")!;
+function newLinker(publicUrl: string | null = null) {
+  const keepAlive = new KeepAlive(world.db, world.vault, world.portalOptions, world.log);
+  return new TelegramLinker(world.db, telegram, world.log, {
+    keepAlive,
+    vault: world.vault,
+    links: reconnectLinks(world.db, publicUrl),
+  });
+}
 const chatIdOf = async () => (await world.db.select().from(users).where(eq(users.id, userId)))[0]!.telegramChatId;
 
 beforeEach(async () => {
@@ -83,7 +93,7 @@ afterEach(async () => {
 
 describe("Telegram linking", () => {
   it("binds the chat that presses Start on a fresh link, and stores the code only hashed", async () => {
-    const linker = new TelegramLinker(world.db, telegram, world.log);
+    const linker = newLinker();
     const link = await linker.createLink(userId);
     expect(link).toMatch(/^https:\/\/t\.me\/zdrofi_test_bot\?start=[A-Za-z0-9_-]{32}$/);
     const [stored] = await world.db.select().from(telegramLinkCodes);
@@ -96,7 +106,7 @@ describe("Telegram linking", () => {
   });
 
   it("refuses a link used twice or expired", async () => {
-    const linker = new TelegramLinker(world.db, telegram, world.log);
+    const linker = newLinker();
     const used = await linker.createLink(userId);
     await linker.handleUpdate(start(`/start ${codeOf(used)}`));
     await linker.handleUpdate(start(`/start ${codeOf(used)}`, 2));
@@ -108,7 +118,7 @@ describe("Telegram linking", () => {
   });
 
   it("answers other messages, and ignores groups", async () => {
-    const linker = new TelegramLinker(world.db, telegram, world.log);
+    const linker = newLinker();
     await linker.handleUpdate(start("hello"));
     await linker.handleUpdate(start("/start abc", 2, "group"));
     expect(api.sentTexts()).toEqual([REPLIES.other]);
@@ -116,7 +126,7 @@ describe("Telegram linking", () => {
   });
 
   it("handles updates from long polling, each once", async () => {
-    const linker = new TelegramLinker(world.db, telegram, world.log);
+    const linker = newLinker();
     const link = await linker.createLink(userId);
     api.updates = [start(`/start ${codeOf(link)}`, 10)];
     const stop = new AbortController();
@@ -131,6 +141,48 @@ describe("Telegram linking", () => {
 
     expect(await chatIdOf()).not.toBeNull();
     expect(offsets().slice(0, 2)).toEqual([0, 11]);
+  });
+});
+
+describe("/login", () => {
+  const linkChat = (id: string) => world.db.update(users).set({ telegramChatId: "777" }).where(eq(users.id, id));
+  const sends = () => api.calls.filter((call) => call.method === "sendMessage").map((call) => call.body);
+
+  it("refuses a chat that isn't linked, and makes no link", async () => {
+    await newLinker("https://bot.example").handleUpdate(start("/login"));
+    expect(api.sentTexts()).toEqual([REPLIES.notLinked]);
+    expect(await world.db.select().from(linksTable)).toHaveLength(0);
+  });
+
+  it("answers a linked chat without a session with a one-time Reconnect link", async () => {
+    await linkChat(userId);
+    await newLinker("https://bot.example").handleUpdate(start("/login@zdrofi_test_bot"));
+
+    const [reply] = sends();
+    expect(reply!.text).toBe(REPLIES.reconnect);
+    const url = (reply!.reply_markup as { inline_keyboard: Array<Array<{ text: string; url: string }>> }).inline_keyboard[0]![0]!.url;
+    expect(url).toMatch(/^https:\/\/bot\.example\/r\/[A-Za-z0-9_-]{43}$/);
+    const [stored] = await world.db.select().from(linksTable);
+    expect(stored!.tokenHash).toBe(hashToken(url.split("/r/")[1]!));
+  });
+
+  it("checks the session live, so a stale ACTIVE that has died still gets a link", async () => {
+    const alive = await addUser(world, "s-live");
+    await linkChat(alive.userId);
+    await newLinker("https://bot.example").handleUpdate(start("/login"));
+    expect(api.sentTexts()).toEqual([REPLIES.sessionWorks]);
+
+    world.portal.endSession("s-live");
+    await newLinker("https://bot.example").handleUpdate(start("/login", 2));
+    expect(api.sentTexts()).toEqual([REPLIES.sessionWorks, REPLIES.reconnect]);
+    expect(await world.db.select().from(linksTable)).toHaveLength(1);
+  });
+
+  it("says to log in at the Mac where there's no public login page", async () => {
+    await linkChat(userId);
+    await newLinker().handleUpdate(start("/login"));
+    expect(api.sentTexts()).toEqual([REPLIES.atDesk]);
+    expect(await world.db.select().from(linksTable)).toHaveLength(0);
   });
 });
 

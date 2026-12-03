@@ -143,6 +143,53 @@ export const telegramLinkCodes = pgTable("telegram_link_codes", {
   createdAt: createdAt(),
 });
 
+/**
+ * One-time links that start a phone login, sent in Telegram alerts and /login
+ * replies. Only the token's hash is stored. Opening the page doesn't use one up;
+ * pressing Start does.
+ */
+export const reconnectLinks = pgTable(
+  "reconnect_links",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    portalAccountId: uuid("portal_account_id").notNull().references(() => portalAccounts.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+    expiresAt: moment("expires_at").notNull(),
+    usedAt: moment("used_at"),
+  },
+  (table) => [index("reconnect_links_account").on(table.portalAccountId)],
+);
+
+export const LOGIN_REQUEST_STATES = ["pending", "ready", "connected", "failed", "timeout"] as const;
+export type LoginRequestState = (typeof LOGIN_REQUEST_STATES)[number];
+/** Requests the session worker still has to finish. */
+export const OPEN_LOGIN_REQUEST_STATES = ["pending", "ready"] as const satisfies readonly LoginRequestState[];
+
+/**
+ * A phone login in progress. The API creates it from a link; the session worker
+ * opens the browser (ready) and records how it ended. The ticket, held as a
+ * cookie by the phone, lets that browser see the screen; only its hash is stored.
+ */
+export const loginRequests = pgTable(
+  "login_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    portalAccountId: uuid("portal_account_id").notNull().references(() => portalAccounts.id, { onDelete: "cascade" }),
+    status: text("status", { enum: LOGIN_REQUEST_STATES }).notNull().default("pending"),
+    ticketHash: text("ticket_hash").notNull().unique(),
+    createdAt: createdAt(),
+    expiresAt: moment("expires_at").notNull(),
+    startedAt: moment("started_at"),
+    finishedAt: moment("finished_at"),
+  },
+  // One open request per account, so a second tap joins the same browser.
+  (table) => [
+    uniqueIndex("login_requests_one_open")
+      .on(table.portalAccountId)
+      .where(sql`${table.status} in ('pending', 'ready')`),
+  ],
+);
+
 /** Worker-maintained copy of the schedule. The API never calls the portal. */
 export const portalActivities = pgTable(
   "portal_activities",
