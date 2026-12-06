@@ -14,5 +14,18 @@
 		-Server
 	}
 
-	reverse_proxy api:3000
+	# The phone login screen: noVNC's files and its websocket, from the session
+	# worker's websockify. Each request, the websocket's opening one included,
+	# passes only with a live ticket whose browser is ready. An open websocket
+	# ends with the screen, which the worker stops before closing the request.
+	handle_path /vnc/* {
+		forward_auth api:3000 {
+			uri /api/reconnect/auth
+		}
+		reverse_proxy vnc-screen:6080
+	}
+
+	handle {
+		reverse_proxy api:3000
+	}
 }

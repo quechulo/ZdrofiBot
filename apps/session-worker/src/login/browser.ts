@@ -106,8 +106,11 @@ export async function launchLoginBrowser(profileDir: string, options: LoginBrows
           viewport: null,
         }
       : { viewport: { width: 1280, height: 900 } }),
-    // The caller handles Ctrl+C, so it can clear cookies before the browser closes.
+    // The CLI handles Ctrl+C and the worker SIGTERM, so either can clear the
+    // portal's cookies before the browser closes. Playwright still kills the
+    // browser if the process exits without closing it.
     handleSIGINT: false,
+    handleSIGTERM: false,
   });
   const portalHost = new URL(options.portalOrigin).hostname;
   await context.route("**/*", async (route) => {

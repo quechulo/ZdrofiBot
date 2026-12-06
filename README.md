@@ -69,6 +69,8 @@ Both workers and the CLI read `.env` from the repository root.
 | `DISCOVERY_CLUBS` | Extra clubs to keep in the class list, comma-separated |
 | `PUBLIC_URL` | Where phones reach the login page, such as `https://34-118-1-2.sslip.io`. With it, alerts and the bot's `/login` carry a one-time Reconnect link, valid 15 minutes. Without it, they say to run `pnpm cli login` |
 | `BROWSER_PROFILES_DIR` | Where login browser profiles live. Defaults to `~/.zdrofibot/profiles` |
+| `LOGIN_DISPLAY` | An X display, such as `:99`, turns on phone logins: the worker starts a virtual screen there for each one. The image sets it; on the Mac it's unset, so phone logins are off |
+| `VNC_LISTEN` | Where websockify serves the phone login screen. Defaults to `127.0.0.1:6080`; compose sets `vnc-screen:6080` |
 | `PORTAL_USER_AGENT` | Optional |
 
 Generate a key with `node -e "console.log(crypto.randomBytes(32).toString('base64'))"`. If you lose it, stored sessions can't be read, and you log in again. Secrets sealed with the local key can't be opened with KMS, or the other way round, so a database moves between the two only by logging in again.
@@ -140,11 +142,17 @@ docker compose -f deploy/compose.yaml --env-file /run/zdrofibot/env up -d --buil
 | `postgres` | Data, on the `pgdata` volume. Not published. On first start, `deploy/postgres-init` creates the database roles below |
 | `migrate` | Runs `cli migrate` as `zb_migrator` and exits. The apps start only after it succeeds, so every deploy migrates first |
 | `fire-worker` | `WORKER_ID=fire-vm`. Read-only filesystem. Gets 3 minutes to finish jobs when stopped |
-| `session-worker` | Chromium's sandbox: Playwright's seccomp profile plus `SYS_CHROOT`, its only capability. Profiles on the `profiles` volume |
+| `session-worker` | Chromium's sandbox: Playwright's seccomp profile plus `SYS_CHROOT`, its only capability. Profiles on the `profiles` volume. The phone login screen listens only on the `vnc` network, as `vnc-screen` |
 | `api` | Connects as `zb_api`. Read-only filesystem, and only on internal networks: no internet, and no cloud metadata server |
-| `caddy` | The only published port, 443. Let's Encrypt through TLS-ALPN; `CADDY_TLS=internal` uses Caddy's own CA instead |
+| `caddy` | The only published port, 443. Let's Encrypt through TLS-ALPN; `CADDY_TLS=internal` uses Caddy's own CA instead. `/vnc/` goes to the login screen after the API's ticket check; everything else to the API |
 
 Every container runs with `no-new-privileges`. The apps drop all Linux capabilities, logs rotate, and memory is capped to fit an e2-medium.
+
+### Phone logins
+
+A Reconnect link opens `/r/<token>`. Start uses the link up and opens a login request. Within 2 s the session worker starts a virtual screen (Xvfb, 500×1110), opens the login browser on it in kiosk mode with the email and password filled in, and marks the request ready. The page then shows the screen through noVNC, scaled to the phone. You tick the box, solve any picture puzzle and log in; the session goes into the vault and the page says Connected.
+
+Caddy lets `/vnc/` through only for the ticket cookie Start set, and only while its browser is ready. The screen exists only during a login: the worker stops it when the login ends, at the request's 5-minute expiry at the latest, or when the container stops, before the request is closed. A second tap on another link joins the login already open.
 
 ### Database roles
 
@@ -173,7 +181,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml \
 curl -k https://localhost:8443/healthz
 ```
 
-It uses the Telegram bot from `.env`, so stop the workers you started with `pnpm` first. Two workers polling one bot take each other's messages. Run CLI commands inside the container with `docker compose ... exec session-worker node dist/cli.js <command>`. To remove it with its data, use `down -v`.
+Its links point to `https://localhost:8443`, so a phone login opens in this Mac's browser, not on the phone. It uses the Telegram bot from `.env`, so stop the workers you started with `pnpm` first. Two workers polling one bot take each other's messages. Run CLI commands inside the container with `docker compose ... exec session-worker node dist/cli.js <command>`. To remove it with its data, use `down -v`.
 
 ## Layout
 
@@ -181,7 +189,7 @@ It uses the Telegram bot from `.env`, so stop the workers you started with `pnpm
 | --- | --- |
 | `apps/api` | HTTP API. `GET /healthz` is 200 only while both workers have written a heartbeat in the last 2 minutes, and 503 otherwise. `/r/<token>` is the phone login page: opening it changes nothing, and Start uses the link up, opens a login request for the session worker, and sets a 5-minute ticket cookie. `/api/reconnect/auth` is Caddy's check before the login screen: 204 only for a live ticket whose browser is ready |
 | `apps/fire-worker` | Fires registrations. Must never depend on Playwright |
-| `apps/session-worker` | Discovery, keep-alive, alerts, Telegram, assisted login, and the admin CLI. The only app with a browser |
+| `apps/session-worker` | Discovery, keep-alive, alerts, Telegram, assisted and phone logins, and the admin CLI. The only app with a browser |
 | `libs/portal` | The only code that knows the portal's URLs and markup |
 | `libs/scheduling` | Opening times and job states |
 | `libs/db` | Schema and migrations. `@zdrofibot/db/testing` gives tests an in-memory Postgres |

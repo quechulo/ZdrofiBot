@@ -22,7 +22,9 @@ services:
   fire-worker:
     environment: *local-key
   session-worker:
-    environment: *local-key
+    environment:
+      <<: *local-key
+      PUBLIC_URL: https://${SITE_HOST}:8443
   caddy:
     environment:
       CADDY_TLS: internal

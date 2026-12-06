@@ -103,6 +103,11 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       DISCOVERY_CLUBS: ${DISCOVERY_CLUBS:-}
       SESSION_WORKER_ID: session-vm
+      # Links in alerts and /login lead here.
+      PUBLIC_URL: https://${SITE_HOST:?set SITE_HOST}
+      # The phone login screen, on the vnc network's address only, so nothing
+      # on db or egress can reach it past Caddy's ticket check.
+      VNC_LISTEN: vnc-screen:6080
     volumes:
       # Login browser profiles keep Google's cookies between logins.
       - profiles:/data/profiles
@@ -113,8 +118,11 @@ services:
       - seccomp=./seccomp-chromium.json
     # The sandbox also shuts each renderer into an empty directory with chroot.
     cap_add: [SYS_CHROOT]
-    # edge: Caddy reaches the noVNC screen here for phone logins (M6.2).
-    networks: [db, edge, egress]
+    networks:
+      db: {}
+      egress: {}
+      # The name exists only on this network; websockify listens on it.
+      vnc: { aliases: [vnc-screen] }
     stop_grace_period: 1m
     mem_limit: 1536m
 
@@ -147,15 +155,17 @@ services:
       - caddy_config:/config
     # The only published port. Certificates come through TLS-ALPN on 443 itself.
     ports: ["443:443"]
-    networks: [edge, egress]
+    networks: [edge, egress, vnc]
     depends_on: [api]
     mem_limit: 128m
 
 networks:
   # Postgres and its clients only; no route out.
   db: { internal: true }
-  # Caddy to the API and the login screen; no route out.
+  # Caddy to the API; no route out.
   edge: { internal: true }
+  # Caddy to the phone login screen, and nothing else.
+  vnc: { internal: true }
   egress: {}
 
 volumes:

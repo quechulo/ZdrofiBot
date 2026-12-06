@@ -6,6 +6,7 @@ const policy = JSON.parse(fs.readFileSync(new URL("../../../../deploy/chromium-p
   DeveloperToolsAvailability: number;
   PasswordManagerEnabled: boolean;
   URLBlocklist: string[];
+  TranslateEnabled: boolean;
 };
 
 /** The policy can only be proven inside the image (`cli browser-check`); these guard its intent. */
@@ -22,5 +23,9 @@ describe("deploy/chromium-policy.json", () => {
 
   it("keeps the password manager off", () => {
     expect(policy.PasswordManagerEnabled).toBe(false);
+  });
+
+  it("keeps translation off: its popup covers the phone's screen and leads off the portal", () => {
+    expect(policy.TranslateEnabled).toBe(false);
   });
 });

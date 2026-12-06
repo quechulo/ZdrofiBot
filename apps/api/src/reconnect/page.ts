@@ -3,7 +3,11 @@
  * it, so the Content-Security-Policy can refuse anything inline.
  */
 
-/** Same origin only: the page's own script and styles, its API calls, and (step 4) the screen. */
+/**
+ * Same origin only: the page's own script and styles, its API calls, and the
+ * screen (noVNC's modules and its websocket, under /vnc/). data: images are
+ * noVNC's cursor.
+ */
 export const PAGE_CSP = [
   "default-src 'none'",
   "script-src 'self'",
@@ -67,7 +71,9 @@ p { margin: 0 0 12px; }
 #countdown { color: var(--muted); font-variant-numeric: tabular-nums; }
 button { width: 100%; padding: 14px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
 button:disabled { opacity: 0.5; }
-#screen { margin-top: 12px; }
+#screen { margin-top: 12px; width: 100%; height: calc(100dvh - 150px); min-height: 320px; background: #000; border-radius: 8px; overflow: hidden; }
+main.on-screen { padding-top: 12px; }
+main.on-screen h1 { display: none; }
 `;
 
 export const PAGE_SCRIPT = `"use strict";
@@ -86,8 +92,39 @@ const TEXT = {
   expired: "This link has expired. Send /login to the bot for a new one.",
   "all-good": "The portal session works, so there's nothing to do. You can close this page.",
 };
+const view = document.getElementById("screen");
 const FINISHED = new Set(["connected", "failed", "timeout", "no-ticket"]);
 let deadline = 0;
+let rfb = null;
+
+/**
+ * noVNC, from the session worker through Caddy, which lets it through only
+ * while the browser is ready. Reopened on the next poll if it drops.
+ */
+async function openScreen() {
+  if (rfb) return;
+  rfb = "opening";
+  try {
+    const { default: RFB } = await import("/vnc/core/rfb.js");
+    view.hidden = false;
+    main.classList.add("on-screen");
+    const connection = new RFB(view, "wss://" + location.host + "/vnc/websockify");
+    connection.scaleViewport = true;
+    connection.addEventListener("disconnect", () => {
+      if (rfb === connection) rfb = null;
+    });
+    rfb = connection;
+  } catch {
+    rfb = null;
+  }
+}
+
+function closeScreen() {
+  if (rfb && rfb !== "opening") rfb.disconnect();
+  rfb = null;
+  view.hidden = true;
+  main.classList.remove("on-screen");
+}
 
 function show(status) {
   statusText.textContent = TEXT[status] || TEXT.failed;
@@ -111,8 +148,10 @@ async function poll() {
   show(body.status);
   if (FINISHED.has(body.status)) {
     countdown.hidden = true;
+    closeScreen();
     return;
   }
+  if (body.status === "ready") openScreen();
   if (countdown.hidden) {
     deadline = Date.now() + body.secondsLeft * 1000;
     countdown.hidden = false;

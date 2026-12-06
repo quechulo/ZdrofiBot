@@ -17,5 +17,6 @@
   "AutofillCreditCardEnabled": false,
   "IncognitoModeAvailability": 1,
   "BrowserGuestModeEnabled": false,
-  "PrintingEnabled": false
+  "PrintingEnabled": false,
+  "TranslateEnabled": false
 }
