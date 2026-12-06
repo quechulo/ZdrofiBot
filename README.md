@@ -183,6 +183,21 @@ curl -k https://localhost:8443/healthz
 
 Its links point to `https://localhost:8443`, so a phone login opens in this Mac's browser, not on the phone. It uses the Telegram bot from `.env`, so stop the workers you started with `pnpm` first. Two workers polling one bot take each other's messages. Run CLI commands inside the container with `docker compose ... exec session-worker node dist/cli.js <command>`. To remove it with its data, use `down -v`.
 
+### Google Cloud
+
+`deploy/gcp-setup.sh <project> <alert-email>` sets up everything the VM needs, once, from the Mac. Use a project of its own with billing enabled. It's safe to run again: what exists is kept.
+
+| What | Details |
+| --- | --- |
+| VM `zdrofibot` | e2-medium in europe-central2-a, Ubuntu 24.04, 30 GB disk, Shielded VM, deletion protection. About $35 a month on demand |
+| Network | Its own VPC: 443 open to everyone, SSH only through IAP (`gcloud compute ssh ... --tunnel-through-iap`), with OS Login |
+| Address | A static IP. The site is `https://<ip-with-dashes>.sslip.io`, stored as the VM's `site-host` metadata |
+| KMS | Key ring `zdrofibot`, key `secrets`, stored as `kms-key-name` metadata. Key rings can't be deleted |
+| Secret Manager | The four database passwords, generated, and `telegram-bot-token`, typed at a hidden prompt. Use a new bot for production, not the development one |
+| Backups | `gs://<project>-zdrofibot-backups`, objects deleted after 30 days. The VM can add dumps but not read or delete them |
+| Service account `zdrofibot-vm` | Encrypt and decrypt with that one key, read those secrets, add backups, write logs and metrics |
+| Uptime check | `/healthz` every minute from several regions, emailing you after 5 minutes down. Added on the run after the first deploy, since it needs a live site |
+
 ## Layout
 
 | Path | Purpose |
@@ -195,7 +210,7 @@ Its links point to `https://localhost:8443`, so a phone login opens in this Mac'
 | `libs/db` | Schema and migrations. `@zdrofibot/db/testing` gives tests an in-memory Postgres |
 | `libs/crypto` | Envelope encryption for secrets |
 | `libs/sessions` | Reads and writes encrypted portal sessions |
-| `deploy` | Dockerfile, Chromium policy and seccomp profile; compose and scripts follow |
+| `deploy` | Dockerfile, compose, Caddy, Chromium policy and seccomp profile, and the Google Cloud scripts |
 | `test/mock-portal` | Fake portal for tests, rendering real markup from `fixtures/` |
 | `recon/` | Throwaway probes. See `recon/README.md` |
 
