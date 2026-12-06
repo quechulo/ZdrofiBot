@@ -26,6 +26,11 @@ type Privilege = "SELECT" | "INSERT" | "UPDATE" | "DELETE";
  */
 export const API_GRANTS: Readonly<Record<string, readonly Privilege[]>> = {
   worker_heartbeats: ["SELECT"],
+  // Phone reconnect: whether a session works (no secrets live in this table),
+  // using a link up, and opening the login request the worker picks up.
+  portal_sessions: ["SELECT"],
+  reconnect_links: ["SELECT", "UPDATE"],
+  login_requests: ["SELECT", "INSERT", "UPDATE"],
 };
 
 type Rows<T> = { rows: T[] };

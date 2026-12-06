@@ -179,7 +179,7 @@ It uses the Telegram bot from `.env`, so stop the workers you started with `pnpm
 
 | Path | Purpose |
 | --- | --- |
-| `apps/api` | HTTP API. `GET /healthz` is 200 only while both workers have written a heartbeat in the last 2 minutes, and 503 otherwise |
+| `apps/api` | HTTP API. `GET /healthz` is 200 only while both workers have written a heartbeat in the last 2 minutes, and 503 otherwise. `/r/<token>` is the phone login page: opening it changes nothing, and Start uses the link up, opens a login request for the session worker, and sets a 5-minute ticket cookie. `/api/reconnect/auth` is Caddy's check before the login screen: 204 only for a live ticket whose browser is ready |
 | `apps/fire-worker` | Fires registrations. Must never depend on Playwright |
 | `apps/session-worker` | Discovery, keep-alive, alerts, Telegram, assisted login, and the admin CLI. The only app with a browser |
 | `libs/portal` | The only code that knows the portal's URLs and markup |

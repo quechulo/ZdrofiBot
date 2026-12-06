@@ -24,15 +24,18 @@ async function withRoles(...roles: string[]) {
 const PRIVATE_TABLES = ["secret_blobs", "portal_sessions", "portal_accounts", "users", "registration_jobs"];
 
 describe("API role grants", () => {
-  it("lets the API read heartbeats and nothing else", async () => {
+  it("lets the API read heartbeats and session states, and nothing private", async () => {
     const db = await withRoles(API_ROLE);
     expect(await applyRoleGrants(db)).toEqual([API_ROLE]);
 
     expect(await as(db, API_ROLE, "SELECT * FROM worker_heartbeats")).toEqual([]);
-    for (const table of PRIVATE_TABLES) {
+    expect(await as(db, API_ROLE, "SELECT state FROM portal_sessions")).toEqual([]);
+    for (const table of PRIVATE_TABLES.filter((name) => name !== "portal_sessions")) {
       expect(await as(db, API_ROLE, `SELECT * FROM ${table}`)).toContain("permission denied");
     }
     expect(await as(db, API_ROLE, "INSERT INTO worker_heartbeats (worker, kind) VALUES ('x', 'fire')")).toContain("permission denied");
+    expect(await as(db, API_ROLE, "UPDATE portal_sessions SET state = 'ACTIVE'")).toContain("permission denied");
+    expect(await as(db, API_ROLE, "DELETE FROM login_requests")).toContain("permission denied");
   });
 
   it("takes back anything granted by hand, so the allowlist is the whole truth", async () => {
