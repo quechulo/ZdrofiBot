@@ -12,6 +12,12 @@ export interface ScheduledTask {
   onBoot?: boolean;
 }
 
+/** Work that runs alongside the schedules until shutdown, such as phone logins. */
+export interface BackgroundLoop {
+  start(): void;
+  stop(): Promise<void>;
+}
+
 export interface Heartbeat {
   beat: () => Promise<void>;
   intervalMs: number;
@@ -32,6 +38,7 @@ export class SessionWorker {
     private readonly linker: TelegramLinker | null,
     private readonly heartbeat: Heartbeat,
     private readonly log: Log,
+    private readonly loops: BackgroundLoop[] = [],
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -75,6 +82,7 @@ export class SessionWorker {
       for (const task of this.tasks.filter((candidate) => candidate.onBoot)) await this.runTask(task);
     })();
     if (this.linker) this.pollingDone = this.linker.poll(this.polling.signal);
+    for (const loop of this.loops) loop.start();
     await this.beat();
     this.heartbeatTimer = setInterval(() => void this.beat(), this.heartbeat.intervalMs);
     this.log.log(`Scheduled ${this.tasks.map((task) => `${task.name} (${task.cron})`).join(", ")}`);
@@ -82,6 +90,8 @@ export class SessionWorker {
 
   async stop(): Promise<void> {
     clearInterval(this.heartbeatTimer);
+    // A phone login in progress closes its browser and screen here.
+    await Promise.all(this.loops.map((loop) => loop.stop()));
     this.polling.abort();
     await this.pollingDone;
     await this.boss.stop({ graceful: true, timeout: 30_000 });

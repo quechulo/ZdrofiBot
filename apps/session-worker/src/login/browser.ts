@@ -6,6 +6,11 @@ import type { BrowserContext } from "playwright";
 export interface LoginBrowserOptions {
   headless: boolean;
   portalOrigin: string;
+  /**
+   * An X display shown to a phone, such as ":99". The window then fills it in
+   * kiosk mode: no address bar, tabs or menus to wander off with.
+   */
+  display?: { name: string; width: number; height: number };
   /** Called with the host of each blocked navigation. */
   onBlocked?: (host: string) => void;
 }
@@ -88,10 +93,19 @@ export async function launchLoginBrowser(profileDir: string, options: LoginBrows
   await lockDownProfile(profileDir);
   // Loaded only when a login starts, so the worker doesn't pay for it otherwise.
   const { chromium } = await import("playwright");
+  const display = options.display;
   const context = await chromium.launchPersistentContext(profileDir, {
     ...CHROMIUM_LAUNCH,
-    headless: options.headless,
-    viewport: { width: 1280, height: 900 },
+    // The managed policy applies only to a headed browser, so a phone login never runs headless.
+    headless: display ? false : options.headless,
+    ...(display
+      ? {
+          env: { ...process.env, DISPLAY: display.name },
+          args: ["--kiosk", `--window-size=${display.width},${display.height}`, "--window-position=0,0"],
+          // The page follows the window, which is the whole screen.
+          viewport: null,
+        }
+      : { viewport: { width: 1280, height: 900 } }),
     // The caller handles Ctrl+C, so it can clear cookies before the browser closes.
     handleSIGINT: false,
   });

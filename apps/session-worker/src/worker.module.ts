@@ -32,6 +32,7 @@ type Database = ReturnType<typeof createDb>;
         const services = buildServices(db, config, log);
         log.log(`Secrets protected by ${services.keyDescription}`);
         if (!services.telegram) log.warn("TELEGRAM_BOT_TOKEN is not set, so alerts are only logged");
+        if (services.remoteLogin) log.log(`Phone logins on display ${config.loginDisplay}, screen served on ${config.vncListen}`);
         // pg-boss needs Neon's direct endpoint, not the pooler.
         // In production the schema is made in advance for the worker's role,
         // which may not create schemas, and Postgres refuses even
@@ -50,6 +51,7 @@ type Database = ReturnType<typeof createDb>;
           services.linker,
           { beat: () => recordHeartbeat(db, { id: config.workerId, kind: "session" }, new Date()), intervalMs: 30_000 },
           log,
+          services.remoteLogin ? [services.remoteLogin] : [],
         );
       },
     },

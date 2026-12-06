@@ -55,7 +55,9 @@ RUN apt-get update \
 # Headless Chromium ignores this policy; logins run headed on Xvfb, and
 # `xvfb-run -a node dist/cli.js browser-check` proves the policy holds there.
 COPY deploy/chromium-policy.json /etc/opt/chrome_for_testing/policies/managed/zdrofibot.json
-ENV NODE_ENV=production BROWSER_PROFILES_DIR=/data/profiles
+# LOGIN_DISPLAY turns phone logins on: Xvfb, x11vnc and websockify start for
+# each one. VNC_LISTEN (compose) says where Caddy reaches the screen.
+ENV NODE_ENV=production BROWSER_PROFILES_DIR=/data/profiles LOGIN_DISPLAY=:99
 RUN install --directory --owner=pwuser --group=pwuser --mode=700 /data /data/profiles
 WORKDIR /app
 COPY --from=build /out/session-worker ./

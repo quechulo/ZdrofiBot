@@ -27,6 +27,13 @@ export interface SessionWorkerConfig {
   profilesDir: string;
   /** Tests only: a human can't log in to a window nobody can see. */
   loginHeadless: boolean;
+  /**
+   * The virtual screen for phone logins, such as ":99", set in the server image.
+   * Without it, no phone logins are served.
+   */
+  loginDisplay: string | null;
+  /** Where the phone's screen is served (noVNC and its websocket). Caddy proxies to it. */
+  vncListen: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -64,5 +71,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): SessionWorkerConfig {
     // .env values aren't shell-expanded, so a leading ~ is handled here.
     profilesDir: (env.BROWSER_PROFILES_DIR || "~/.zdrofibot/profiles").replace(/^~(?=\/|$)/, os.homedir()),
     loginHeadless: env.LOGIN_HEADLESS === "1",
+    loginDisplay: env.LOGIN_DISPLAY || null,
+    // Localhost unless told otherwise, so nothing outside the container sees the screen by accident.
+    vncListen: env.VNC_LISTEN || "127.0.0.1:6080",
   };
 }

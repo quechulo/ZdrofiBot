@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import type { BrowserContext, Page } from "playwright";
 import type { CheckOutcome, KeepAlive } from "../keep-alive.js";
 import type { Log } from "../log.js";
-import { launchLoginBrowser, profileInUse, ProfileInUseError } from "./browser.js";
+import { launchLoginBrowser, profileInUse, ProfileInUseError, type LoginBrowserOptions } from "./browser.js";
 
 export interface AssistedLoginOptions {
   portalOrigin: string;
@@ -20,8 +20,10 @@ export interface LoginRunOptions {
   trigger: "cli" | "telegram";
   timeoutMs?: number;
   signal?: AbortSignal;
-  /** Called once the form is filled. Tests play the human through it. */
+  /** Called once the form is filled. Phone logins open the screen then; tests play the human. */
   onPageReady?: (page: Page) => void | Promise<void>;
+  /** Draw on this X display instead of a window here (phone logins). */
+  display?: LoginBrowserOptions["display"];
 }
 
 export interface LoginResult {
@@ -90,6 +92,7 @@ export class AssistedLogin {
       context = await launchLoginBrowser(this.profileDir(accountId), {
         headless: this.options.headless,
         portalOrigin: this.options.portalOrigin,
+        ...(run.display ? { display: run.display } : {}),
         onBlocked: (host) => this.log.warn(`Login browser: blocked a navigation to ${host}`),
       });
       let closed = false;

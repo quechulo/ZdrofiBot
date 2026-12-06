@@ -62,3 +62,29 @@ describe("session worker id", () => {
     expect(loadConfig({ ...env, SESSION_WORKER_ID: "session-vm" }).workerId).toBe("session-vm");
   });
 });
+
+describe("background loops", () => {
+  it("starts them with the worker and waits for them on shutdown, before pg-boss stops", async () => {
+    const order: string[] = [];
+    const boss = fakeBoss();
+    (boss.stop as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => void order.push("boss stopped"));
+    const loop = {
+      start: vi.fn(() => void order.push("loop started")),
+      stop: vi.fn(async () => void order.push("loop stopped")),
+    };
+    const worker = new SessionWorker(boss, [], null, { beat: async () => undefined, intervalMs: 30_000 }, silent, [loop]);
+
+    await worker.start();
+    await worker.stop();
+
+    expect(order).toEqual(["loop started", "loop stopped", "boss stopped"]);
+  });
+});
+
+describe("phone login settings", () => {
+  it("are off without a display, and keep the screen on localhost unless told otherwise", () => {
+    const config = loadConfig({ DATABASE_URL: "postgres://x" });
+    expect(config.loginDisplay).toBeNull();
+    expect(config.vncListen).toBe("127.0.0.1:6080");
+  });
+});
