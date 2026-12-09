@@ -1,0 +1,10 @@
+[Unit]
+Description=zdrofibot nightly database dump to Cloud Storage
+# Ordered after the stack, but never starts it: a stopped stack stays stopped.
+After=zdrofibot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zdrofibot-backup
+Nice=10
+IOSchedulingClass=idle

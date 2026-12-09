@@ -1,0 +1,22 @@
+# Starts the stack at boot and stops it gracefully at shutdown, before Docker
+# stops: the fire worker may take up to 3 minutes to finish a job due soon.
+# Don't restart this unit to deploy; deploy.sh brings up only what changed.
+[Unit]
+Description=zdrofibot (docker compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/zdrofibot/app/deploy/compose.yaml
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/local/sbin/zdrofibot-env
+ExecStart=/usr/local/bin/zdrofibot-compose up -d --remove-orphans
+ExecStop=/usr/local/bin/zdrofibot-compose stop
+# The first start may build the images.
+TimeoutStartSec=20min
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target

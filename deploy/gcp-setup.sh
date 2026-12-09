@@ -140,8 +140,8 @@ step "VM"
 if exists g compute instances describe "$VM" --zone "$ZONE"; then
   echo "$VM: kept"
 else
-  # Ubuntu's image has gcloud, which vm-bootstrap.sh uses to read the secrets.
-  # The scope is broad; what the VM may do is set by the roles above.
+  # The VM reads the secrets as this service account, through the metadata
+  # server. The scope is broad; what the VM may do is set by the roles above.
   g compute instances create "$VM" --zone "$ZONE" --machine-type e2-medium \
     --network-interface "subnet=$NETWORK-$REGION,address=$IP" \
     --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
@@ -161,19 +161,19 @@ else
   token=$(gcloud auth print-access-token)
   api="https://monitoring.googleapis.com/v3/projects/$PROJECT"
   channel=$(curl -fsS -H "Authorization: Bearer $token" "$api/notificationChannels" |
-    jq -r --arg email "$ALERT_EMAIL" '.notificationChannels[]? | select(.type == "email" and .labels.email_address == $email) | .name' | head -n 1)
+    jq -r --arg email "$ALERT_EMAIL" 'first(.notificationChannels[]? | select(.type == "email" and .labels.email_address == $email) | .name) // empty')
   if [ -z "$channel" ]; then
     channel=$(curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -X POST "$api/notificationChannels" \
       -d "$(jq -n --arg email "$ALERT_EMAIL" '{type: "email", displayName: "zdrofibot alerts", labels: {email_address: $email}}')" |
       jq -r .name)
   fi
   unset token
-  check=$(g monitoring uptime list-configs --filter "displayName=\"$NAME healthz\"" --format 'value(name)' | head -n 1)
+  check=$(g monitoring uptime list-configs --filter "displayName=\"$NAME healthz\"" --limit 1 --format 'value(name)')
   if [ -z "$check" ]; then
     g monitoring uptime create "$NAME healthz" --resource-type uptime-url \
       --resource-labels "host=$SITE_HOST,project_id=$PROJECT" \
       --protocol https --path /healthz --status-codes 200 --period 1 --timeout 10 >/dev/null
-    check=$(g monitoring uptime list-configs --filter "displayName=\"$NAME healthz\"" --format 'value(name)' | head -n 1)
+    check=$(g monitoring uptime list-configs --filter "displayName=\"$NAME healthz\"" --limit 1 --format 'value(name)')
   fi
   if [ -z "$(g monitoring policies list --filter "displayName=\"$NAME down\"" --format 'value(name)')" ]; then
     policy=$(mktemp)

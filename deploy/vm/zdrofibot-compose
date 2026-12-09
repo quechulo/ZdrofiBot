@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# docker compose for the production stack, with its env file. As any OS Login
+# admin: it re-runs itself with sudo, since Docker access is root access.
+#   zdrofibot-compose ps
+#   zdrofibot-compose logs -f --since 10m fire-worker
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+[ -r /run/zdrofibot/env ] || /usr/local/sbin/zdrofibot-env >/dev/null
+exec docker compose -f /opt/zdrofibot/app/deploy/compose.yaml --env-file /run/zdrofibot/env "$@"

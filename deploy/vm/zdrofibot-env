@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Writes /run/zdrofibot/env, the env file compose reads, from Secret Manager and
+# the VM's metadata (set by gcp-setup.sh). /run is in memory, so the secrets
+# never touch the disk. zdrofibot.service runs this at boot; run it by hand
+# after changing a secret, then recreate what uses it.
+#
+# The VM's service account reads the secrets over plain HTTPS. Values travel
+# only through pipes and files, never command lines, and are never printed.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+umask 077
+
+ENV_FILE=/run/zdrofibot/env
+work=$(mktemp -d /run/zdrofibot-env.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+
+metadata() {
+  curl -fsS --retry 10 --retry-connrefused --retry-delay 2 -H 'Metadata-Flavor: Google' \
+    "http://metadata.google.internal/computeMetadata/v1/$1"
+}
+project=$(metadata project/project-id)
+# The header goes in a file, so the access token isn't on curl's command line.
+metadata instance/service-accounts/default/token | jq -r '"Authorization: Bearer " + .access_token' >"$work/auth"
+
+# Prints the latest version of a secret; fails if it has none.
+secret() {
+  curl -fsS --retry 5 -H @"$work/auth" \
+    "https://secretmanager.googleapis.com/v1/projects/$project/secrets/$1/versions/latest:access" |
+    jq -r .payload.data | base64 -d
+}
+
+# Each value must match its pattern, so nothing odd lands in the env file or a
+# connection URL: KEY, source, pattern.
+out="$work/env"
+add() {
+  local value
+  value=$(cat)
+  if ! [[ $value =~ $2 ]]; then
+    echo "$1 doesn't look right; check $3." >&2
+    exit 1
+  fi
+  printf '%s=%s\n' "$1" "$value" >>"$out"
+  echo "$1: set"
+}
+url_safe='^[A-Za-z0-9._~-]{16,}$'
+secret postgres-password | add POSTGRES_PASSWORD "$url_safe" "secret postgres-password"
+secret migrator-db-password | add MIGRATOR_DB_PASSWORD "$url_safe" "secret migrator-db-password"
+secret worker-db-password | add WORKER_DB_PASSWORD "$url_safe" "secret worker-db-password"
+secret api-db-password | add API_DB_PASSWORD "$url_safe" "secret api-db-password"
+metadata instance/attributes/site-host | add SITE_HOST '^[a-z0-9.-]+$' "metadata site-host"
+metadata instance/attributes/kms-key-name | add KMS_KEY_NAME '^projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+$' "metadata kms-key-name"
+# Optional: without it the app runs, but nobody gets alerts.
+if secret telegram-bot-token >"$work/token" 2>/dev/null; then
+  add TELEGRAM_BOT_TOKEN '^[0-9]+:[A-Za-z0-9_-]+$' "secret telegram-bot-token" <"$work/token"
+else
+  echo "TELEGRAM_BOT_TOKEN: no version yet, so no Telegram. Add one with deploy/gcp-setup.sh." >&2
+fi
+
+install -d -m 0700 /run/zdrofibot
+mv "$out" "$ENV_FILE"

@@ -20,7 +20,7 @@ After changing `libs/db/src/schema.ts`, create a migration with `pnpm db:generat
 
 ## Running it locally
 
-Postgres runs in Docker locally. Production uses Neon.
+Postgres runs in Docker locally. In production it's a container on the VM; see [The VM](#the-vm).
 
 ```sh
 cp .env.example .env              # then set SECRETS_LOCAL_KEK, and TELEGRAM_BOT_TOKEN if you have one
@@ -198,6 +198,34 @@ Its links point to `https://localhost:8443`, so a phone login opens in this Mac'
 | Service account `zdrofibot-vm` | Encrypt and decrypt with that one key, read those secrets, add backups, write logs and metrics |
 | Uptime check | `/healthz` every minute from several regions, emailing you after 5 minutes down. Added on the run after the first deploy, since it needs a live site |
 
+### The VM
+
+`deploy/vm-bootstrap.sh <project>` sets up the VM once `gcp-setup.sh` has made it. It copies `deploy/vm/` over IAP SSH and runs its `install.sh` as root. Run it again after changing anything in `deploy/vm/`.
+
+| What | Details |
+| --- | --- |
+| Docker Engine | From Docker's apt repository, with `live-restore`, so containers keep running while Docker restarts. Installed once and never upgraded by the script, because an upgrade restarts Docker. Upgrade by hand, away from any job |
+| Ops Agent | Memory, CPU and disk use, and system logs, in Cloud Monitoring and Logging. Memory use decides whether e2-medium is enough |
+| Clock | Checks that chrony is synced to Google's metadata server, which Ubuntu's image already sets up |
+| `zdrofibot.service` | At boot, `zdrofibot-env` writes `/run/zdrofibot/env` from Secret Manager and the VM's metadata, then compose starts the stack from `/opt/zdrofibot/app`. At shutdown it stops the stack before Docker stops, giving the fire worker its 3 minutes. Don't restart it to deploy, because that stops everything |
+| `zdrofibot-backup.timer` | At 03:30 Warsaw time, `pg_dump` as `zb_readonly` into the backup bucket. A missed run happens at the next boot |
+| `zdrofibot-compose` | `docker compose` with the production files, such as `zdrofibot-compose ps` or `zdrofibot-compose logs -f --since 10m fire-worker`. It runs itself with sudo |
+| `zb` | The admin CLI inside the session-worker container, such as `zb status` or `zb set-password --user <id>` |
+
+The VM reads secrets as its service account through the metadata server, so nothing on it holds a key. After changing a secret, run `sudo zdrofibot-env`, then recreate the services that use it with `zdrofibot-compose up -d --force-recreate <service>`. Changing a database password also needs `ALTER ROLE` (see `deploy/postgres-init/10-roles.sh`).
+
+Built images are never pulled (`pull_policy: never`). A registry's `zdrofibot/*` image could belong to anyone.
+
+To restore a dump, do it from the Mac, because the VM can't read the bucket:
+
+```sh
+gcloud storage ls gs://<project>-zdrofibot-backups/
+gcloud storage cp gs://<project>-zdrofibot-backups/<name>.dump .
+docker run -d --name zb-restore -e POSTGRES_PASSWORD=scratch postgres:18-alpine
+docker exec zb-restore createdb -U postgres scratch      # once Postgres is up
+docker exec -i zb-restore pg_restore -U postgres --no-owner --no-privileges -d scratch < <name>.dump
+```
+
 ## Layout
 
 | Path | Purpose |
@@ -210,7 +238,7 @@ Its links point to `https://localhost:8443`, so a phone login opens in this Mac'
 | `libs/db` | Schema and migrations. `@zdrofibot/db/testing` gives tests an in-memory Postgres |
 | `libs/crypto` | Envelope encryption for secrets |
 | `libs/sessions` | Reads and writes encrypted portal sessions |
-| `deploy` | Dockerfile, compose, Caddy, Chromium policy and seccomp profile, and the Google Cloud scripts |
+| `deploy` | Dockerfile, compose, Caddy, Chromium policy and seccomp profile, and the Google Cloud scripts. `deploy/vm/` is what `vm-bootstrap.sh` installs on the VM |
 | `test/mock-portal` | Fake portal for tests, rendering real markup from `fixtures/` |
 | `recon/` | Throwaway probes. See `recon/README.md` |
 

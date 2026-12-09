@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The admin CLI, inside the running session-worker container:
+#   zb status
+#   zb add-user --name <name> --login <portal email> --club <slug>
+set -euo pipefail
+# A terminal for hidden prompts such as set-password; none in pipes and scripts.
+if [ -t 0 ] && [ -t 1 ]; then tty=(); else tty=(-T); fi
+exec /usr/local/bin/zdrofibot-compose exec "${tty[@]}" session-worker node dist/cli.js "$@"

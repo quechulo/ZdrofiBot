@@ -68,6 +68,8 @@ services:
     <<: *service
     image: zdrofibot/session-worker
     build: &session-build { context: .., dockerfile: deploy/Dockerfile, target: session-worker }
+    # Built here, never pulled: a registry's zdrofibot/* could be anyone's.
+    pull_policy: never
     command: ["node", "dist/cli.js", "migrate"]
     restart: "no"
     cap_drop: [ALL]
@@ -81,6 +83,7 @@ services:
     <<: *app
     image: zdrofibot/fire-worker
     build: { context: .., dockerfile: deploy/Dockerfile, target: fire-worker }
+    pull_policy: never
     environment:
       DATABASE_URL: *worker-db
       KMS_KEY_NAME: ${KMS_KEY_NAME:-}
@@ -97,6 +100,7 @@ services:
     <<: *app
     image: zdrofibot/session-worker
     build: *session-build
+    pull_policy: never
     environment:
       DATABASE_URL: *worker-db
       KMS_KEY_NAME: ${KMS_KEY_NAME:-}
@@ -130,6 +134,7 @@ services:
     <<: *app
     image: zdrofibot/api
     build: { context: .., dockerfile: deploy/Dockerfile, target: api }
+    pull_policy: never
     environment:
       # Its own role: exactly the tables in libs/db/src/roles.ts, never secrets.
       DATABASE_URL: postgres://zb_api:${API_DB_PASSWORD:?set API_DB_PASSWORD}@postgres:5432/zdrofibot

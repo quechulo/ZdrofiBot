@@ -1,0 +1,11 @@
+[Unit]
+Description=zdrofibot nightly database dump
+
+[Timer]
+# Hours before the earliest class openings, so it never competes with a fire.
+OnCalendar=*-*-* 03:30:00 Europe/Warsaw
+# Runs at the next boot if the VM was off at 03:30.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
