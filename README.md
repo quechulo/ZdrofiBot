@@ -150,7 +150,7 @@ Every container runs with `no-new-privileges`. The apps drop all Linux capabilit
 
 ### Phone logins
 
-A Reconnect link opens `/r/<token>`. Start uses the link up and opens a login request. Within 2 s the session worker starts a virtual screen (Xvfb, 500×1110), opens the login browser on it in kiosk mode with the email and password filled in, and marks the request ready. The page then shows the screen through noVNC, scaled to the phone. You tick the box, solve any picture puzzle and log in; the session goes into the vault and the page says Connected.
+A Reconnect link opens `/r/<token>`. Start uses the link up and opens a login request. Within 2 s the session worker starts a virtual screen (Xvfb, 500×800), opens the login browser on it in kiosk mode with the email and password filled in, and marks the request ready. The page then shows the screen through noVNC, scaled to the phone. You tick the box, solve any picture puzzle and log in; the session goes into the vault and the page says Connected.
 
 Caddy lets `/vnc/` through only for the ticket cookie Start set, and only while its browser is ready. The screen exists only during a login: the worker stops it when the login ends, at the request's 5-minute expiry at the latest, or when the container stops, before the request is closed. A second tap on another link joins the login already open.
 

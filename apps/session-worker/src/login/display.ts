@@ -25,9 +25,15 @@ export interface VirtualDisplayOptions {
 /**
  * Phone-shaped, so the portal shows its mobile layout. 500 wide because Linux
  * Chromium won't make a window narrower: on a 412-wide screen the right 88 px
- * were cut off. noVNC scales it down to the phone's width.
+ * were cut off. (Forcing a device scale factor doesn't help: the minimum
+ * counts in scaled pixels too.) noVNC scales it to fit the phone, so the
+ * height matters as much: at 1110 the height set the scale on a phone, about
+ * 60%, and captcha squares came out tiny. 800 still fits everything a login
+ * shows: the form (it ends about 430 px down), the cookie banner (about 560
+ * tall) and a picture puzzle (about 580). On a typical phone the width then
+ * sets the scale, about 78%.
  */
-export const PHONE_SCREEN = { width: 500, height: 1110 } as const;
+export const PHONE_SCREEN = { width: 500, height: 800 } as const;
 
 const START_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 3_000;
