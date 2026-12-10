@@ -226,6 +226,25 @@ docker exec zb-restore createdb -U postgres scratch      # once Postgres is up
 docker exec -i zb-restore pg_restore -U postgres --no-owner --no-privileges -d scratch < <name>.dump
 ```
 
+### Deploying
+
+```sh
+deploy/deploy.sh "$(gcloud config get project)" <ref>      # such as HEAD or a tag
+```
+
+It sends `git archive <ref>` over IAP SSH, so only committed files go and the VM needs no git. First, `deploy/check-commit.sh` refuses a commit that holds secret-looking files or contents: `.env` files other than `.env.example`, keys and certificates, cloud credentials, `.state/`, `recon/.out/`, session or profile dumps, private keys, Google service account keys and Telegram bot tokens. If it fires, the secret is in git history too, so rotate it. On the VM, `deploy/vm/release.sh` from that same commit:
+
+1. Unpacks it into `/opt/zdrofibot/app.new` and refreshes `/run/zdrofibot/env`.
+2. Refuses if a job fires within 30 minutes or is being sent or checked (`zb jobs --due-within 30m`, exit code 3), because building takes minutes of CPU.
+3. Builds the images beside the running stack. If the build fails, nothing running changes.
+4. Checks again for jobs within 10 minutes, then moves the release to `/opt/zdrofibot/app`. The previous release is kept in `app.prev`.
+5. Runs `up -d`, which migrates first, then recreates only what changed. On the first deploy it starts `zdrofibot.service`.
+6. Waits up to 5 minutes until both workers have written a heartbeat since the deploy began and `/healthz` answers through Caddy. On the first deploy that includes getting the certificate. Then it checks that nothing restarts for 30 s.
+
+The Mac then checks `/healthz` from outside. Only one deploy runs at a time. `--force` as a third argument skips the job check: use it only when a stuck job blocks every deploy.
+
+To roll back, deploy an older commit. Migrations only go forward, so an older commit works only if it has the same migrations.
+
 ## Layout
 
 | Path | Purpose |

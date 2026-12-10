@@ -1,6 +1,7 @@
 import os from "node:os";
 import { keyWrapperSettings, type KeyWrapperSettings } from "@zdrofibot/crypto";
 import { DEFAULT_USER_AGENT, PORTAL_ORIGIN } from "@zdrofibot/portal";
+import { FIRE_LATE_LIMIT_MS } from "@zdrofibot/scheduling";
 
 /** Every duration the engine uses, so tests can run the same timeline in about a second. */
 export interface FireTimings {
@@ -65,7 +66,7 @@ export const DEFAULT_TIMINGS: FireTimings = {
   verifyAttempts: 3,
   verifyGapMs: 5_000,
   repostWindowMs: 60_000,
-  lateLimitMs: 2 * 60_000,
+  lateLimitMs: FIRE_LATE_LIMIT_MS,
   drainKeepMs: 2 * 60_000,
 };
 

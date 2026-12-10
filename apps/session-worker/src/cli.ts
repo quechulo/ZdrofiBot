@@ -23,6 +23,7 @@ import { and, asc, desc, eq, gt, ilike, inArray, lte, sql } from "drizzle-orm";
 import { loadConfig } from "./config.js";
 import { findActivity } from "./discovery.js";
 import type { Log } from "./log.js";
+import { jobsDue, parseWindow } from "./jobs-due.js";
 import { checkBrowser } from "./login/browser-check.js";
 import { ProfileInUseError } from "./login/browser.js";
 import { buildServices } from "./services.js";
@@ -41,6 +42,7 @@ const HELP = `Commands:
   classes [--club <slug>] [--days 3] [--search <text>]
   add-job --class <id> [--user <id>]
   jobs [--user <id>]
+  jobs --due-within <10m>                   every user's jobs firing soon or in progress; exit code 3 if any
   cancel-job --job <id or prefix>
   telegram-link [--user <id>]               one-time link to bind your Telegram chat`;
 
@@ -58,6 +60,7 @@ const { positionals, values } = parseArgs({
     search: { type: "string" },
     class: { type: "string" },
     job: { type: "string" },
+    "due-within": { type: "string" },
     force: { type: "boolean" },
   },
 });
@@ -329,6 +332,18 @@ async function main() {
       }
 
       case "jobs": {
+        if (values["due-within"] !== undefined) {
+          const windowMs = parseWindow(values["due-within"]) ?? fail("--due-within takes minutes, such as 10m.");
+          const due = await jobsDue(db, new Date(), windowMs);
+          if (due.length === 0) {
+            console.log(`No job fires within ${values["due-within"]} or is in progress.`);
+            break;
+          }
+          for (const job of due) console.log(`${job.id.slice(0, 8)}  ${job.state.padEnd(9)}  fires ${when(job.opensAt)}  ${job.name}  (${job.login})`);
+          // Distinct from 1, which is any other failure.
+          process.exitCode = 3;
+          break;
+        }
         const userId = await resolveUser(db);
         const rows = await db
           .select({ job: registrationJobs, name: portalActivities.name, startsAt: portalActivities.startsAt })
