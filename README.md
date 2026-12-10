@@ -2,7 +2,7 @@
 
 Registers for zdrofit.pl classes the moment registration opens.
 
-This branch is being rewritten as a small service. Until cutover, `index.mjs` is still the working MVP, and `npm start` runs it.
+It runs as a small service on one VM: a fire worker sends the bookings, a session worker keeps the portal session alive and talks to you on Telegram, and an API serves the phone login page. The first version, a single `index.mjs` script, is in git history.
 
 ## Development
 
@@ -210,7 +210,7 @@ Its links point to `https://localhost:8443`, so a phone login opens in this Mac'
 | `zdrofibot.service` | At boot, `zdrofibot-env` writes `/run/zdrofibot/env` from Secret Manager and the VM's metadata, then compose starts the stack from `/opt/zdrofibot/app`. At shutdown it stops the stack before Docker stops, giving the fire worker its 3 minutes. Don't restart it to deploy, because that stops everything |
 | `zdrofibot-backup.timer` | At 03:30 Warsaw time, `pg_dump` as `zb_readonly` into the backup bucket. A missed run happens at the next boot |
 | `zdrofibot-compose` | `docker compose` with the production files, such as `zdrofibot-compose ps` or `zdrofibot-compose logs -f --since 10m fire-worker`. It runs itself with sudo |
-| `zb` | The admin CLI inside the session-worker container, such as `zb status` or `zb set-password --user <id>` |
+| `zb` | The admin CLI inside the session-worker container, such as `zb status` or `zb set-password --user <id>`. `zb users` lists the ids |
 
 The VM reads secrets as its service account through the metadata server, so nothing on it holds a key. After changing a secret, run `sudo zdrofibot-env`, then recreate the services that use it with `zdrofibot-compose up -d --force-recreate <service>`. Changing a database password also needs `ALTER ROLE` (see `deploy/postgres-init/10-roles.sh`).
 

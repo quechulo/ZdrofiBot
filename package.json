@@ -3,10 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Auto-registration service for zdrofit.pl classes. index.mjs is the legacy MVP until cutover.",
-  "main": "index.mjs",
+  "description": "Auto-registration service for zdrofit.pl classes.",
   "scripts": {
-    "start": "node index.mjs",
     "build": "pnpm -r --filter \"./libs/*\" --filter \"./apps/*\" run build",
     "typecheck": "pnpm -r run typecheck",
     "lint": "oxlint apps libs test",

@@ -153,8 +153,9 @@ export async function http(jar, target, { method = "GET", form, headers = {}, ti
   };
 }
 
-// Ported from index.mjs:463-478 with two fixes. A bare "/logout" substring also
-// matches inline scripts on logged-out pages, so require a real link. And
+// Ported from the MVP's index.mjs:463-478 (removed; it's in git history) with
+// two fixes. A bare "/logout" substring also matches inline scripts on
+// logged-out pages, so require a real link. And
 // "unknown" is new: the MVP treated any page not clearly logged-out as live.
 export const isAuthenticatedHtml = (html) =>
   html.includes("Wyloguj się") || /<a\b[^>]*\bhref="[^"]*logout/i.test(html);

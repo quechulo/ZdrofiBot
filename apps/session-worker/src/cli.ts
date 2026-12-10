@@ -1,4 +1,4 @@
-// Admin commands until the web UI exists (M5). Run with:
+// Admin commands. Run with:
 //   pnpm cli <command> [options]
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -27,17 +27,19 @@ import { jobsDue, parseWindow } from "./jobs-due.js";
 import { checkBrowser } from "./login/browser-check.js";
 import { ProfileInUseError } from "./login/browser.js";
 import { buildServices } from "./services.js";
+import { listUsers } from "./users.js";
 
 const HELP = `Commands:
   migrate                                   apply database migrations
   secrets-check                             seal and open a test value with the configured master key
   browser-check                             prove the login browser is sandboxed and locked down (server image)
   add-user --name <n> --login <email> --club <slug>
+  users                                     every user's id, login, Telegram link and session
   set-password [--user <id>]                store the portal password, encrypted, to pre-fill logins
   login [--force] [--user <id>]             log in in a browser window; the session is stored directly
   import-session --recon <name> [--user <id>]   store a session from recon/login.mjs (fallback)
   import-session --state <file> [--logged-in-at <iso>] [--user <id>]
-  status                                    sessions and recorded session lifetimes
+  status [--user <id>]                      sessions, session lifetimes and recent logins
   discover                                  refresh the class list now
   classes [--club <slug>] [--days 3] [--search <text>]
   add-job --class <id> [--user <id>]
@@ -89,7 +91,7 @@ async function resolveUser(db: AnyDatabase): Promise<string> {
   if (values.user) return values.user;
   const all = await db.select({ id: users.id }).from(users).limit(2);
   if (all.length === 1) return all[0]!.id;
-  return fail(all.length === 0 ? "No users yet. Run add-user first." : "Several users exist. Pass --user <id>.");
+  return fail(all.length === 0 ? "No users yet. Run add-user first." : "Several users exist. Pass --user <id> (see: users).");
 }
 
 async function accountFor(db: AnyDatabase, userId: string) {
@@ -270,22 +272,45 @@ async function main() {
         break;
       }
 
+      case "users": {
+        const rows = await listUsers(db);
+        if (rows.length === 0) console.log("No users yet. Run add-user first.");
+        for (const row of rows) {
+          const account = row.login ? `${row.login} (${row.club})` : "no portal account";
+          console.log(`${row.id}  ${row.name}: ${account}, session ${row.session ?? "none"}, Telegram ${row.telegramLinked ? "linked" : "not linked"}`);
+        }
+        break;
+      }
+
       case "status": {
+        // Everyone's unless --user is given.
+        const account = values.user ? await accountFor(db, values.user) : null;
         const sessions = await db
           .select({ login: portalAccounts.login, state: portalSessions.state, loggedInAt: portalSessions.loggedInAt, lastOkAt: portalSessions.lastOkAt, failures: portalSessions.failureCount, chat: users.telegramChatId })
           .from(portalAccounts)
           .innerJoin(users, eq(users.id, portalAccounts.userId))
-          .leftJoin(portalSessions, eq(portalSessions.portalAccountId, portalAccounts.id));
+          .leftJoin(portalSessions, eq(portalSessions.portalAccountId, portalAccounts.id))
+          .where(account ? eq(portalAccounts.id, account.id) : undefined);
         for (const row of sessions) {
           console.log(`${row.login}: ${row.state ?? "no session"}, logged in ${when(row.loggedInAt)}, last ok ${when(row.lastOkAt)}, failed checks ${row.failures ?? 0}, Telegram ${row.chat ? "linked" : "not linked"}`);
         }
-        const ends = await db.select().from(sessionEnds).orderBy(desc(sessionEnds.endedAt)).limit(10);
+        const ends = await db
+          .select()
+          .from(sessionEnds)
+          .where(account ? eq(sessionEnds.portalAccountId, account.id) : undefined)
+          .orderBy(desc(sessionEnds.endedAt))
+          .limit(10);
         if (ends.length > 0) console.log("\nSession lifetimes (died between last ok and ended):");
         for (const end of ends) {
           const hours = (date: Date | null) => (date && end.loggedInAt ? ((date.getTime() - end.loggedInAt.getTime()) / 3_600_000).toFixed(1) : "?");
           console.log(`  logged in ${when(end.loggedInAt)}: alive at ${hours(end.lastOkAt)} h, dead by ${hours(end.endedAt)} h (${end.reason})`);
         }
-        const attempts = await db.select().from(loginAttempts).orderBy(desc(loginAttempts.startedAt)).limit(5);
+        const attempts = await db
+          .select()
+          .from(loginAttempts)
+          .where(account ? eq(loginAttempts.portalAccountId, account.id) : undefined)
+          .orderBy(desc(loginAttempts.startedAt))
+          .limit(5);
         if (attempts.length > 0) console.log("\nRecent logins:");
         for (const attempt of attempts) {
           const seconds = Math.round((attempt.finishedAt.getTime() - attempt.startedAt.getTime()) / 1000);
