@@ -54,9 +54,14 @@ docker compose -f "$new/deploy/compose.yaml" --env-file /run/zdrofibot/env build
 step "Switch"
 check_jobs 10m
 rm -rf "$root/app.prev"
-if [ -d "$app" ]; then mv "$app" "$root/app.prev"; fi
+if [ -d "$app" ]; then
+  mv "$app" "$root/app.prev"
+  kept="; the previous release, $(cat "$root/app.prev/REVISION" 2>/dev/null | cut -c1-12), is in $root/app.prev"
+else
+  kept=" (the first release)"
+fi
 mv "$new" "$app"
-echo "$app is now ${sha:0:12}; the previous release is in $root/app.prev."
+echo "$app is now ${sha:0:12}$kept."
 
 step "Start"
 # The first deploy starts the boot service; later ones find it active and

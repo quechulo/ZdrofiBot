@@ -208,5 +208,6 @@ Site:         https://$SITE_HOST
 KMS key:      $KMS_KEY_NAME
 Backups:      gs://$BUCKET (kept 30 days)
 SSH:          gcloud compute ssh $VM --project $PROJECT --zone $ZONE --tunnel-through-iap
-Next:         deploy/vm-bootstrap.sh (M6.3 step 2)
+Next:         deploy/vm-bootstrap.sh $PROJECT, then deploy/deploy.sh $PROJECT <ref>
+              (once it's deployed, run this again for the uptime check)
 EOF
