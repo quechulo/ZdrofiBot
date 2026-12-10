@@ -140,17 +140,36 @@ export class AssistedLogin {
     return result;
   }
 
-  /** Errors here never include the values, only that filling failed. */
+  /**
+   * Sets the values on the inputs rather than typing them. The portal's dialog
+   * moves focus to the email field on "load" and on every DOM change, so typing
+   * (Playwright's fill) can land the password at the end of the email.
+   * Errors here never include the values, only that filling failed.
+   */
   private async prefill(page: Page, login: string, password: string | null): Promise<boolean> {
     try {
-      await page.locator(LOGIN_FIELDS.email).filter({ visible: true }).first().fill(login, { timeout: FILL_TIMEOUT_MS });
+      await this.setField(page, LOGIN_FIELDS.email, login);
       if (!password) return false;
-      await page.locator(LOGIN_FIELDS.password).filter({ visible: true }).first().fill(password, { timeout: FILL_TIMEOUT_MS });
+      await this.setField(page, LOGIN_FIELDS.password, password);
       return true;
     } catch {
       this.log.warn("Could not pre-fill the login form. Type the email and password in the window.");
       return false;
     }
+  }
+
+  /** Sets the value and fires the events typing would, then checks it stuck. */
+  private async setField(page: Page, selector: string, value: string): Promise<void> {
+    const field = page.locator(selector).filter({ visible: true }).first();
+    await field.waitFor({ timeout: FILL_TIMEOUT_MS });
+    // Runs in the page. This package has no DOM types, hence the shape spelled out.
+    await field.evaluate((element, text) => {
+      const input = element as unknown as { value: string; dispatchEvent(event: Event): boolean };
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }, value);
+    if ((await field.inputValue()) !== value) throw new Error("The field didn't keep its value");
   }
 
   private async store(accountId: string, context: BrowserContext, portalHost: string, result: LoginResult): Promise<LoginOutcome> {

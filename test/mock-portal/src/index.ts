@@ -18,11 +18,20 @@ const FIXTURE = {
 const FIXTURE_IDS = { open: 2546335, notOpen: 2558765, postNotOpen: 2558759, booked: 2544368, unregister: 2544368 };
 const LOGIN_FORM = FIXTURE.schedule.match(/<form\b[^>]*name="member_login_form"[\s\S]*?<\/form>/)?.[0] ?? "";
 const LOGGED_OUT_PAGE = `<!doctype html><html lang="pl"><body>${LOGIN_FORM}</body></html>`;
-/** The real form, with reCAPTCHA swapped for a checkbox a test can tick. */
+/**
+ * The real portal's dialog script focuses the dialog's first input on "load" and
+ * on every DOM change (reCAPTCHA adding its iframe, say), whenever those land.
+ * This plays the worst timing every time: the password field never keeps focus.
+ */
+const FOCUS_TRAP = `<script>
+document.getElementById("member_login_form_password").addEventListener("focus", () =>
+  document.getElementById("member_login_form_email").focus());
+</script>`;
+/** The real form, with reCAPTCHA swapped for a checkbox a test can tick, and the portal's focus trap. */
 const LOGIN_PAGE = LOGGED_OUT_PAGE.replace(
   /<div data-recaptcha-sitekey[^>]*><\/div>/,
   `<label><input type="checkbox" id="mock-captcha" onclick="document.getElementById('member_login_form_recaptcharesponse').value = this.checked ? 'ticked' : ''"> Nie jestem robotem</label>`,
-);
+).replace("</body>", `${FOCUS_TRAP}</body>`);
 const CLUB = "warszawa-zoliborz-szamocka";
 
 export interface MockClass {
